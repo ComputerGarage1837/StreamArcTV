@@ -1,10 +1,13 @@
 {
   "schemaVersion": 1,
-  "active": true,
+  "active": false,
   "level": "warning",
   "title": "Video on Demand",
   "message": "VOD server is still working hard to transfer all data to their new servers. Some content may begin to appear in small batches as they are working.",
   "until": "",
   "link": "",
-  "platforms": ["android", "windows"]
+  "platforms": [
+    "android",
+    "windows"
+  ]
 }

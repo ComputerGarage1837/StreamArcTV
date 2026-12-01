@@ -396,7 +396,8 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
             // 24/7 channels: only the provider's "24/7" categories (not e.g. its Movies group); with no such name, everything.
             var only247 = TwentyFourSeven ? fetched.Where(c => c.Name?.Contains("24/7") == true).ToList() : new List<Category>();
             var cats = TwentyFourSeven ? (only247.Count > 0 ? only247 : fetched)
-                : IsLive ? fetched.Where(c => c.Id == null || !_prefs.HiddenLiveCategories.Contains(c.Id)).ToList() : fetched;
+                : IsLive ? fetched.Where(c => c.Id == null || !_prefs.HiddenLiveCategories.Contains(c.Id)).ToList()
+                : HideProviderNew(fetched);
             _providerCategories = cats;
             // With the catalogue already on disk the genre / extra groups are known now;
             // otherwise they are added as soon as it arrives (see AugmentCategories).
@@ -450,10 +451,11 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
     }
 
     /// Favorites / Recently added / All, then genre groups from the catalogue, then the provider's list.
-    private static List<Category> BuildVodCategories(List<Category> provider, List<Data.Stream> catalogue)
+    private List<Category> BuildVodCategories(List<Category> provider, List<Data.Stream> catalogue)
     {
         var cats = provider;
         var known = cats.Where(c => c.Id != null).Select(c => c.Id!).ToHashSet();
+        known.UnionWith(_hiddenProviderIds);
         var extra = catalogue.SelectMany(s => s.AllCategoryIds).Where(id => !known.Contains(id)).Distinct().ToList();
         if (extra.Count > 0) cats = cats.Concat(extra.Select(id => new Category(id, $"Category {id}"))).ToList();
         var providerNames = cats.Where(c => c.Name != null).Select(c => c.Name!.Trim().ToLowerInvariant()).ToHashSet();
@@ -477,6 +479,26 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
         _categories = built;
         RenderCategories();
         SetSelectedCategory(_selectedId);
+    }
+
+    private HashSet<string> _hiddenProviderIds = new();
+
+    /// The app has its own New Movies / New Series; the provider's duplicates of them are hidden (their titles are
+    /// still in All and in the genre groups).
+    private List<Category> HideProviderNew(List<Category> fetched)
+    {
+        static bool IsNew(string? name)
+        {
+            var n = name?.Trim().ToLowerInvariant();
+            if (n == null) return false;
+            var i = 0;
+            while (i < n.Length && !char.IsLetterOrDigit(n[i])) i++;
+            n = n[i..];
+            return n == "new" || new[] { "new movie", "new series", "new release", "new show", "new film" }.Any(n.StartsWith);
+        }
+        var dup = fetched.Where(c => IsNew(c.Name)).ToList();
+        _hiddenProviderIds = dup.Where(c => c.Id != null).Select(c => c.Id!).ToHashSet();
+        return fetched.Except(dup).ToList();
     }
 
     private string NewLabel() => _kind == ContentKind.SERIES ? "New Series" : "New Movies";

@@ -497,7 +497,13 @@ class BrowseActivity : AppCompatActivity() {
                 val cats = when {
                     twentyFourSeven -> only247.ifEmpty { fetched }
                     isLive -> fetched.filter { it.id !in prefs.hiddenLiveCategories }
-                    else -> fetched
+                    else -> {
+                        // The app has its own New Movies / New Series; the provider's duplicates of them are hidden
+                        // (their titles are still in All and in the genre groups).
+                        val dup = fetched.filter { isProviderNewCategory(it.name) }
+                        hiddenProviderIds = dup.mapNotNull { it.id }.toSet()
+                        fetched - dup.toSet()
+                    }
                 }
                 providerCategories = cats
                 // With the catalogue already on disk the genre / extra groups are known now;
@@ -559,7 +565,7 @@ class BrowseActivity : AppCompatActivity() {
     /** Favorites / Recently added / All, then genre groups from the catalogue, then the provider's list. */
     private fun buildVodCategories(provider: List<Category>, catalogue: List<Stream>): List<Category> {
         var cats = provider
-        val known = cats.mapNotNull { it.id }.toSet()
+        val known = cats.mapNotNull { it.id }.toSet() + hiddenProviderIds
         val extra = catalogue.flatMap { it.allCategoryIds }.filter { it !in known }.distinct()
         if (extra.isNotEmpty()) cats = cats + extra.map { Category(it, getString(R.string.category_num_fmt, it)) }
         val providerNames = cats.mapNotNull { it.name?.trim()?.lowercase() }.toSet()
@@ -584,6 +590,14 @@ class BrowseActivity : AppCompatActivity() {
         val selected = categoryAdapter.selectedId
         categoryAdapter.submit(list)
         categoryAdapter.selectedId = selected
+    }
+
+    private var hiddenProviderIds: Set<String> = emptySet()
+
+    /** "New Movies", "New Series", "New Releases", "★ New Shows"... : the provider's own versions of the app's New groups. */
+    private fun isProviderNewCategory(name: String?): Boolean {
+        val n = name?.trim()?.lowercase()?.dropWhile { !it.isLetterOrDigit() } ?: return false
+        return n == "new" || listOf("new movie", "new series", "new release", "new show", "new film").any { n.startsWith(it) }
     }
 
     private fun newLabel() = getString(if (kind == ContentKind.SERIES) R.string.new_series else R.string.new_movies)

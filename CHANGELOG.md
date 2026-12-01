@@ -8,6 +8,7 @@ version is shown to users inside the app when an update is available.
 ### Changed
 - Video on Demand home: **New Movies** and **New Series** now come right after My List, above Continue watching and the other rows.
 - "New" now means genuinely new: titles released in roughly the last twelve months, newest release first (from the provider's release date, its year, or the year in the title). Before, these rows were simply whatever the provider had added most recently, which could be old films. A title with no release information at all only counts if the provider added it in the last 30 days. The Categories screen has the same New Movies / New Series group straight after Favorites, and it is what the app opens on.
+- The provider's own "New Movies" / "New Series" groups are hidden so there aren't two of each (their titles are still in All).
 - No extra downloads: the rows are worked out from the lists already on the box, and show at most 30 titles.
 
 ## v1.0.88 — 2026-11-24
