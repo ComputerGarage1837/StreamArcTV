@@ -321,15 +321,28 @@ class BrowseActivity : AppCompatActivity() {
 
     // ---- Sort and filter (movies and shows) ------------------------------------------
 
-    private fun yearOf(s: Stream): Int = Regex("\\b(19|20)\\d{2}\\b").findAll(s.name.orEmpty()).lastOrNull()?.value?.toIntOrNull() ?: 0
+    private val yearPattern = Regex("\\b(19|20)\\d{2}\\b")
 
-    private fun sorted(list: List<Stream>): List<Stream> = when (prefs.vodSort) {
-        "newest" -> list.sortedByDescending { it.added?.trim()?.toLongOrNull() ?: 0L }
-        "rating" -> list.sortedByDescending { it.rating?.trim()?.toDoubleOrNull() ?: 0.0 }
-        "year" -> list.sortedByDescending { yearOf(it) }
-        "name" -> list.sortedBy { it.name.orEmpty().lowercase() }
-        else -> list
+    private fun yearOf(s: Stream): Int = yearPattern.findAll(s.name.orEmpty()).lastOrNull()?.value?.toIntOrNull() ?: 0
+
+    /**
+     * Sorted copy of [list]. Each title's sort key is worked out once, up front: computing it inside the comparator
+     * ran it hundreds of thousands of times on a catalogue of 19,000 titles, which ran small boxes out of memory.
+     */
+    private fun sorted(list: List<Stream>): List<Stream> {
+        val mode = prefs.vodSort
+        if (mode != "newest" && mode != "rating" && mode != "year" && mode != "name") return list
+        val n = list.size
+        val order = (0 until n).toList()
+        val sortedIdx = when (mode) {
+            "newest" -> { val k = LongArray(n) { list[it].added?.trim()?.toLongOrNull() ?: 0L }; order.sortedByDescending { k[it] } }
+            "rating" -> { val k = DoubleArray(n) { list[it].rating?.trim()?.toDoubleOrNull() ?: 0.0 }; order.sortedByDescending { k[it] } }
+            "year" -> { val k = IntArray(n) { yearOf(list[it]) }; order.sortedByDescending { k[it] } }
+            else -> { val k = Array(n) { list[it].name.orEmpty().lowercase() }; order.sortedBy { k[it] } }
+        }
+        return sortedIdx.map { list[it] }
     }
+
 
     private fun showSortFilter() {
         val sorts = listOf(
@@ -639,9 +652,10 @@ class BrowseActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyFilter() {
-        val q = b.inputSearch.text?.toString()?.trim().orEmpty()
-        val favs = prefs.favorites(service, kind)
+    private var filterSerial = 0
+
+    /** What the list shows: search, genre and sort applied. */
+    private fun visibleList(favs: Set<String>, q: String): List<Stream> {
         var list = if (favoritesMode) allStreams.filter { favs.contains(it.id) } else allStreams
         if (isLive && !twentyFourSeven) {
             val hidden = prefs.hiddenLiveCategories
@@ -654,6 +668,27 @@ class BrowseActivity : AppCompatActivity() {
             genreFilter?.let { g -> list = list.filter { s -> s.genres.any { it.equals(g, ignoreCase = true) } } }
             list = sorted(list)
         }
+        return list
+    }
+
+    private fun applyFilter() {
+        val favs = prefs.favorites(service, kind)
+        val q = b.inputSearch.text?.toString()?.trim().orEmpty()
+        if (isLive) { present(visibleList(favs, q), favs); return }
+        // Movies and shows: the catalogue is tens of thousands of titles, so the work is done off the main thread, and a
+        // box that still runs out of memory keeps the list it had instead of closing the app.
+        val serial = ++filterSerial
+        lifecycleScope.launch {
+            val list = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { visibleList(favs, q) }
+            } catch (_: OutOfMemoryError) { null }
+            if (serial != filterSerial) return@launch
+            if (list == null) { Toast.makeText(this@BrowseActivity, R.string.out_of_memory_list, Toast.LENGTH_LONG).show(); return@launch }
+            present(list, favs)
+        }
+    }
+
+    private fun present(list: List<Stream>, favs: Set<String>) {
         visibleStreams = list
 
         if (isLive) {

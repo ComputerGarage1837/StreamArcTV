@@ -11,6 +11,9 @@ version is shown to users inside the app when an update is available.
 - The provider's own "New Movies" / "New Series" groups are hidden so there aren't two of each (their titles are still in All).
 - No extra downloads: the rows are worked out from the lists already on the box, and show at most 30 titles.
 
+### Fixed
+- The app closing when sorting the movie or show list (most noticeably in All) on boxes with limited memory. Sorting worked out each title's sort value over and over for every comparison across the whole catalogue; it now works each one out once, does the sorting off the main screen thread, and if a box still runs short of memory it keeps the list as it was instead of closing.
+
 ## v1.0.88 — 2026-11-24
 
 ### Fixed
