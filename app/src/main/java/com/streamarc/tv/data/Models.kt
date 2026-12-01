@@ -56,7 +56,9 @@ data class Stream(
     @SerializedName("epg_channel_id") val epgChannelId: String?,
     @SerializedName("num") val number: String?,
     val rating: String?,
-    val added: String?
+    val added: String?,
+    val year: String?,
+    @SerializedName(value = "releaseDate", alternate = ["release_date", "releasedate"]) val releaseDate: String?
 ) {
     /** Genre names from the panel's free-text genre field ("Comedy, Drama" → [Comedy, Drama]). */
     val genres: List<String>

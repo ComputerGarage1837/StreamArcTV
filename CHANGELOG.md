@@ -3,6 +3,17 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.89 — 2026-12-01
+
+### Changed
+- Video on Demand home: **New Movies** and **New Series** now come right after My List, above Continue watching and the other rows.
+- "New" now means genuinely new: titles released in roughly the last twelve months, newest release first (from the provider's release date, its year, or the year in the title). Before, these rows were simply whatever the provider had added most recently, which could be old films. A title with no release information at all only counts if the provider added it in the last 30 days. The Categories screen has the same New Movies / New Series group straight after Favorites, and it is what the app opens on.
+- The provider's own "New Movies" / "New Series" groups are hidden so there aren't two of each (their titles are still in All).
+- No extra downloads: the rows are worked out from the lists already on the box, and show at most 30 titles.
+
+### Fixed
+- The app closing when sorting the movie or show list (most noticeably in All) on boxes with limited memory. Sorting worked out each title's sort value over and over for every comparison across the whole catalogue; it now works each one out once, does the sorting off the main screen thread, and if a box still runs short of memory it keeps the list as it was instead of closing.
+
 ## v1.0.88 — 2026-11-24
 
 ### Fixed

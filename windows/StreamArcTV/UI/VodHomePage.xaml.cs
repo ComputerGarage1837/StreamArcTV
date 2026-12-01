@@ -252,25 +252,32 @@ public partial class VodHomePage : AppPage
         var plan = await Task.Run(() =>
         {
             var rows = new List<RowPlan>();
-            var cont = WatchProgress.ContinueWatching().Select(kv => ContinueCard(kv.Key, kv.Entry)).ToList();
-            if (cont.Count > 0) rows.Add(new RowPlan("Continue watching", cont, null));
-            if (next.Count > 0) rows.Add(new RowPlan("Next episodes", next, null));
-
-            var movieByIdEarly = movies.Where(m => m.Id != null).GroupBy(m => m.Id!).ToDictionary(g => g.Key, g => g.First());
-            var seriesByIdEarly = series.Where(s => s.Id != null).GroupBy(s => s.Id!).ToDictionary(g => g.Key, g => g.First());
-            var because = BecauseYouWatched(movies, series, movieByIdEarly, seriesByIdEarly);
-            if (because != null) rows.Add(because);
-
             var movieById = movies.Where(m => m.Id != null).GroupBy(m => m.Id!).ToDictionary(g => g.Key, g => g.First());
             var seriesById = series.Where(s => s.Id != null).GroupBy(s => s.Id!).ToDictionary(g => g.Key, g => g.First());
+
+            // Favourites first, then what is genuinely new, then the personal rows and the genres.
             var myList = favMovies.Where(movieById.ContainsKey).Select(id => MovieCard(movieById[id]))
                 .Concat(favSeries.Where(seriesById.ContainsKey).Select(id => SeriesCard(seriesById[id]))).ToList();
             if (myList.Count > 0) rows.Add(new RowPlan("My List", myList, null));
 
-            if (movies.Count > 0) rows.Add(new RowPlan("New movies", CatalogCache.RecentlyAdded(movies, 30).Select(MovieCard).ToList(),
-                () => Nav.Push(new BrowsePage(_service, ContentKind.MOVIE, BrowsePage.RECENT_ID))));
-            if (series.Count > 0) rows.Add(new RowPlan("New series", CatalogCache.RecentlyAdded(series, 30).Select(SeriesCard).ToList(),
-                () => Nav.Push(new BrowsePage(_service, ContentKind.SERIES, BrowsePage.RECENT_ID))));
+            if (movies.Count > 0)
+            {
+                var fresh = CatalogCache.NewReleases(movies, 30);
+                if (fresh.Count > 0) rows.Add(new RowPlan("New Movies", fresh.Select(MovieCard).ToList(),
+                    () => Nav.Push(new BrowsePage(_service, ContentKind.MOVIE, BrowsePage.NEW_ID))));
+            }
+            if (series.Count > 0)
+            {
+                var fresh = CatalogCache.NewReleases(series, 30);
+                if (fresh.Count > 0) rows.Add(new RowPlan("New Series", fresh.Select(SeriesCard).ToList(),
+                    () => Nav.Push(new BrowsePage(_service, ContentKind.SERIES, BrowsePage.NEW_ID))));
+            }
+
+            var cont = WatchProgress.ContinueWatching().Select(kv => ContinueCard(kv.Key, kv.Entry)).ToList();
+            if (cont.Count > 0) rows.Add(new RowPlan("Continue watching", cont, null));
+            if (next.Count > 0) rows.Add(new RowPlan("Next episodes", next, null));
+            var because = BecauseYouWatched(movies, series, movieById, seriesById);
+            if (because != null) rows.Add(because);
 
             foreach (var g in TopGenres(movies, 8))
             {

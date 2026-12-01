@@ -110,8 +110,8 @@
     <string name="my_list">My List</string>
     <string name="in_my_list">✓ In My List</string>
     <string name="add_my_list">+ My List</string>
-    <string name="new_movies">New movies</string>
-    <string name="new_series">New series</string>
+    <string name="new_movies">New Movies</string>
+    <string name="new_series">New Series</string>
     <string name="see_all">See all ›</string>
     <string name="genre_movies_fmt">%1$s movies</string>
     <string name="genre_series_fmt">%1$s series</string>
