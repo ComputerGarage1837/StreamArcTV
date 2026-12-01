@@ -104,6 +104,10 @@ public class Stream
     [JsonPropertyName("num")] public JsonElement? NumberRaw { get; set; }
     [JsonPropertyName("rating")] public JsonElement? RatingRaw { get; set; }
     [JsonPropertyName("added")] public JsonElement? AddedRaw { get; set; }
+    [JsonPropertyName("year")] public JsonElement? YearRaw { get; set; }
+    [JsonPropertyName("releaseDate")] public JsonElement? ReleaseDateRaw { get; set; }
+    [JsonPropertyName("release_date")] public JsonElement? ReleaseDateRaw2 { get; set; }
+    [JsonPropertyName("releasedate")] public JsonElement? ReleaseDateRaw3 { get; set; }
 
     // The raw JSON is parsed once per field and remembered: these are read thousands of times while filtering.
     private string? _name, _streamId, _seriesId, _icon, _cover, _genre, _categoryId, _added;
@@ -124,6 +128,48 @@ public class Stream
     [JsonIgnore] public string? Number => NumberRaw.Str();
     [JsonIgnore] public string? Rating => RatingRaw.Str();
     [JsonIgnore] public string? Added { get { if (!_addedSet) { _added = AddedRaw.Str(); _addedSet = true; } return _added; } }
+
+    private int? _releaseMonths;
+    private bool _releaseSet;
+
+    /// Release month as year * 12 + month (a year alone counts as mid-year), or null when the title has no date.
+    /// Read from the panel's release date, its year field, or a "(2025)" at the end of the name.
+    [JsonIgnore]
+    public int? ReleaseMonths
+    {
+        get
+        {
+            if (_releaseSet) return _releaseMonths;
+            _releaseSet = true;
+            static int? FromDate(string? d)
+            {
+                var t = d?.Trim();
+                if (t == null || t.Length < 4) return null;
+                int y; int? m = null;
+                if (char.IsDigit(t[0]) && char.IsDigit(t[1]) && char.IsDigit(t[2]) && char.IsDigit(t[3]))
+                {
+                    y = int.Parse(t[..4]);
+                    if (t.Length >= 7 && (t[4] == '-' || t[4] == '/') && int.TryParse(t.AsSpan(5, 2), out var mm)) m = mm;
+                }
+                else if (t.Length >= 10 && char.IsDigit(t[6]) && char.IsDigit(t[9]) && int.TryParse(t.AsSpan(6, 4), out y))
+                {
+                    if (int.TryParse(t.AsSpan(3, 2), out var mm)) m = mm;
+                }
+                else return null;
+                if (y < 1900 || y > 2100) return null;
+                return y * 12 + (m is >= 1 and <= 12 ? m.Value : 6);
+            }
+            _releaseMonths = FromDate(ReleaseDateRaw.Str()) ?? FromDate(ReleaseDateRaw2.Str()) ?? FromDate(ReleaseDateRaw3.Str()) ?? FromDate(YearRaw.Str());
+            if (_releaseMonths == null)
+            {
+                var n = Name;
+                var open = n?.LastIndexOf('(') ?? -1;
+                if (n != null && open >= 0 && n.Length >= open + 6 && n[open + 5] == ')' && int.TryParse(n.AsSpan(open + 1, 4), out var y) && y is >= 1900 and <= 2100)
+                    _releaseMonths = y * 12 + 6;
+            }
+            return _releaseMonths;
+        }
+    }
 
     /// The panel's "added" timestamp as a number (0 when missing), for sorting.
     [JsonIgnore] public long AddedEpoch => _addedEpoch ??= long.TryParse(Added?.Trim(), out var a) ? a : 0L;

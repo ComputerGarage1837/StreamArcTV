@@ -19,6 +19,8 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
 {
     private const string FAV_ID = Prefs.CATEGORY_FAVORITES;
     public const string RECENT_ID = "__recent__";
+    /// Genuinely new releases (see CatalogCache.NewReleases).
+    public const string NEW_ID = "__new__";
     public const string GENRE_PREFIX = "__genre__:";
     /// Above this, the whole-guide file is not worth downloading; channels are fetched individually.
     private const long FULL_GUIDE_LIMIT = 60L * 1024 * 1024;
@@ -406,7 +408,7 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
                 all = new List<Category> { new(FAV_ID, "★ Favorites"), new(null, "All") }.Concat(cats).ToList();
             else if (cached != null) { _augmented = true; all = await Task.Run(() => BuildVodCategories(cats, cached)); }
             else
-                all = new List<Category> { new(FAV_ID, "★ Favorites"), new(RECENT_ID, "Recently added"), new(null, "All") }.Concat(cats).ToList();
+                all = new List<Category> { new(FAV_ID, "★ Favorites"), new(NEW_ID, NewLabel()), new(RECENT_ID, "Recently added"), new(null, "All") }.Concat(cats).ToList();
             _categories = all;
             RenderCategories();
             var wanted = _pendingCategory;
@@ -460,7 +462,7 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
         var genres = counts.Where(kv => kv.Value >= 3 && !providerNames.Contains(kv.Key.ToLowerInvariant()))
             .Select(kv => kv.Key).OrderBy(g => g.ToLowerInvariant())
             .Select(g => new Category(GENRE_PREFIX + g, g)).ToList();
-        return new List<Category> { new(FAV_ID, "★ Favorites"), new(RECENT_ID, "Recently added"), new(null, "All") }
+        return new List<Category> { new(FAV_ID, "★ Favorites"), new(NEW_ID, NewLabel()), new(RECENT_ID, "Recently added"), new(null, "All") }
             .Concat(genres).Concat(cats).ToList();
     }
 
@@ -477,11 +479,14 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
         SetSelectedCategory(_selectedId);
     }
 
+    private string NewLabel() => _kind == ContentKind.SERIES ? "New Series" : "New Movies";
+
     private async void SelectCategory(Category cat)
     {
         _favoritesMode = cat.Id == FAV_ID;
         var recentMode = cat.Id == RECENT_ID;
-        _selectedCategoryId = _favoritesMode || recentMode ? null : cat.Id;
+        var newMode = cat.Id == NEW_ID;
+        _selectedCategoryId = _favoritesMode || recentMode || newMode ? null : cat.Id;
         SetSelectedCategory(cat.Id);
         TxtCategory.Text = cat.Name ?? "";
         var serial = ++_loadSerial;
@@ -507,6 +512,7 @@ public partial class BrowsePage : AppPage, EpgGridView.IListener
                 AugmentCategories(all);
                 list = await Task.Run(() =>
                 {
+                    if (newMode) return CatalogCache.NewReleases(all, 200);
                     if (recentMode) return CatalogCache.RecentlyAdded(all);
                     if (key == null) return all;
                     if (key.StartsWith(GENRE_PREFIX))

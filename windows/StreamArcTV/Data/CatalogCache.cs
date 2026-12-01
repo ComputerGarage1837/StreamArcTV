@@ -112,6 +112,46 @@ public static class CatalogCache
         try { foreach (var f in Directory.GetFiles(AppPaths.Cache, "catalog_*")) System.IO.File.Delete(f); } catch { }
     }
 
+    private static IReadOnlyList<Stream>? _newSource;
+    private static int _newLimit;
+    private static List<Stream> _newResult = new();
+
+    /// Genuinely new releases, not just things the provider added lately: released within about the last twelve
+    /// months (from the release date when the panel has one, else the year in its name or year field), newest release
+    /// first. Titles with no release information at all count only when the provider added them in the last 30 days.
+    /// One pass over the list and no extra requests; the answer is remembered for the same list.
+    public static List<Stream> NewReleases(IReadOnlyList<Stream> all, int limit = 30)
+    {
+        lock (Lists)
+        {
+            if (ReferenceEquals(all, _newSource) && limit == _newLimit) return _newResult;
+        }
+        var now = DateTime.Now;
+        var nowMonths = now.Year * 12 + now.Month;
+        var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var keyed = new List<(long Key, Stream S)>();
+        foreach (var s in all)
+        {
+            var added = s.AddedEpoch;
+            var rel = s.ReleaseMonths;
+            long key;
+            if (rel != null)
+            {
+                if (nowMonths - rel.Value > 12 || rel.Value > nowMonths + 1) continue;
+                key = rel.Value * 1_000_000_000L + Math.Min(added, 999_999_999L);
+            }
+            else
+            {
+                if (added <= 0 || nowSec - added > 30L * 24 * 3600) continue;
+                key = (nowMonths - 12) * 1_000_000_000L + Math.Min(added, 999_999_999L);   // after the dated ones
+            }
+            keyed.Add((key, s));
+        }
+        var result = keyed.OrderByDescending(k => k.Key).Take(limit).Select(k => k.S).ToList();
+        lock (Lists) { _newSource = all; _newLimit = limit; _newResult = result; }
+        return result;
+    }
+
     /// Newest first by the panel's "added" timestamp; items without one go last.
     public static List<Stream> RecentlyAdded(IEnumerable<Stream> all, int limit = 300) =>
         all.OrderByDescending(s => s.AddedEpoch).Take(limit).ToList();

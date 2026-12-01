@@ -292,23 +292,31 @@ class VodHomeActivity : AppCompatActivity() {
         val rows = ArrayList<Row>()
         if (featured.isNotEmpty()) rows.add(Row.Hero)
 
-        val cont = WatchProgress.continueWatching().map { (key, e) -> continueCard(key, e) }
-        if (cont.isNotEmpty()) rows.add(Row.Cards(getString(R.string.continue_watching), cont, null))
-        if (nextEpisodes.isNotEmpty()) rows.add(Row.Cards(getString(R.string.next_episodes), nextEpisodes, null))
-
         val movieById = movies.associateBy { it.id }
         val seriesById = series.associateBy { it.id }
-        becauseYouWatched(movieById, seriesById)?.let { rows.add(it) }
+
+        // Favourites first, then what is genuinely new, then the personal rows and the genres.
         val myList = prefs.favorites(service, ContentKind.MOVIE).mapNotNull { movieById[it] }.map { movieCard(it) } +
             prefs.favorites(service, ContentKind.SERIES).mapNotNull { seriesById[it] }.map { seriesCard(it) }
         if (myList.isNotEmpty()) rows.add(Row.Cards(getString(R.string.my_list), myList, null))
 
-        if (movies.isNotEmpty()) rows.add(Row.Cards(getString(R.string.new_movies), CatalogCache.recentlyAdded(movies, 30).map { movieCard(it) }) {
-            startActivity(BrowseActivity.intent(this, service, ContentKind.MOVIE, BrowseActivity.RECENT_ID))
-        })
-        if (series.isNotEmpty()) rows.add(Row.Cards(getString(R.string.new_series), CatalogCache.recentlyAdded(series, 30).map { seriesCard(it) }) {
-            startActivity(BrowseActivity.intent(this, service, ContentKind.SERIES, BrowseActivity.RECENT_ID))
-        })
+        if (movies.isNotEmpty()) {
+            val fresh = CatalogCache.newReleases(movies, 30)
+            if (fresh.isNotEmpty()) rows.add(Row.Cards(getString(R.string.new_movies), fresh.map { movieCard(it) }) {
+                startActivity(BrowseActivity.intent(this, service, ContentKind.MOVIE, BrowseActivity.NEW_ID))
+            })
+        }
+        if (series.isNotEmpty()) {
+            val fresh = CatalogCache.newReleases(series, 30)
+            if (fresh.isNotEmpty()) rows.add(Row.Cards(getString(R.string.new_series), fresh.map { seriesCard(it) }) {
+                startActivity(BrowseActivity.intent(this, service, ContentKind.SERIES, BrowseActivity.NEW_ID))
+            })
+        }
+
+        val cont = WatchProgress.continueWatching().map { (key, e) -> continueCard(key, e) }
+        if (cont.isNotEmpty()) rows.add(Row.Cards(getString(R.string.continue_watching), cont, null))
+        if (nextEpisodes.isNotEmpty()) rows.add(Row.Cards(getString(R.string.next_episodes), nextEpisodes, null))
+        becauseYouWatched(movieById, seriesById)?.let { rows.add(it) }
 
         for (g in topGenres(movies, 8)) {
             val items = CatalogCache.recentlyAdded(movies.filter { m -> m.genres.any { it.equals(g, true) } }, 30)
