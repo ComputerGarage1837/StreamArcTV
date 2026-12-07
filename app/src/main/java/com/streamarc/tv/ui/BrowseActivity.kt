@@ -180,6 +180,7 @@ class BrowseActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (isLive) b.epgGrid.trimMemory()
         releasePreview()
     }
 

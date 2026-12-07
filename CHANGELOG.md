@@ -3,6 +3,15 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.90 — 2026-12-07
+
+### Fixed
+- Live TV using more and more memory the longer the TV guide was scrolled. The guide kept every channel's programme list and every logo picture for as long as it stayed open (it stays open behind the player), so scrolling through a few thousand channels could add up to hundreds of megabytes on a small box. Both are now capped, the logos are released as soon as a channel is playing, and the per-channel guide store drops old entries.
+- The rewind buffer filling a box's storage. The 20, 30 and 60 minute rewind buffers are now limited to about 60% of the free space beyond the 1 GB kept back, so a high-quality channel shrinks its rewind window instead of using up the box's storage, which can make a whole unit unstable.
+
+### Added
+- While a channel plays, the log now gets one line every five minutes with memory use, free storage, the size of the rewind buffer, and the number of threads and open files, so a long session shows exactly what grows.
+
 ## v1.0.89 — 2026-12-01
 
 ### Changed

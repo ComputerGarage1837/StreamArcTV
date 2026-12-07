@@ -184,6 +184,7 @@ object XmltvParser {
  */
 object EpgCache {
     private const val TTL_MS = 6 * 60 * 60 * 1000L   // per-channel data is refreshed after this
+    private const val MAX_CACHED_CHANNELS = 500
     private val cache = HashMap<String, Pair<Long, List<EpgProgramme>>>()
     private val gate = Semaphore(6)
 
@@ -440,7 +441,18 @@ object EpgCache {
             // A panel hiccup that returns nothing must not wipe programmes we already had.
             val previous = synchronized(cache) { cache[key(service, streamId)] }?.second
             val kept = if (list.isEmpty() && !previous.isNullOrEmpty()) previous else list
-            synchronized(cache) { cache[key(service, streamId)] = System.currentTimeMillis() to kept }
+            synchronized(cache) {
+                cache[key(service, streamId)] = System.currentTimeMillis() to kept
+                if (cache.size > MAX_CACHED_CHANNELS) {
+                    // Per-channel lists pile up as the guide is scrolled: drop the expired ones, then the oldest.
+                    val now = System.currentTimeMillis()
+                    cache.entries.removeAll { now - it.value.first > TTL_MS }
+                    if (cache.size > MAX_CACHED_CHANNELS) {
+                        val oldest = cache.entries.sortedBy { it.value.first }.take(cache.size - MAX_CACHED_CHANNELS + 100).map { it.key }
+                        for (k in oldest) cache.remove(k)
+                    }
+                }
+            }
             kept
         }
     }

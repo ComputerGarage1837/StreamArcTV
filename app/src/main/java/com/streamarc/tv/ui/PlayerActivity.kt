@@ -187,6 +187,8 @@ class PlayerActivity : AppCompatActivity() {
         hideSystemUi()
         TransferService.playbackActive = true
         nudges = 0
+        // The guide behind this screen keeps logos and posters in memory; free them while a stream plays.
+        try { com.bumptech.glide.Glide.get(this).clearMemory() } catch (_: Exception) {}
         val key = watchKey
         val saved = if (key != null && !resumeAsked) WatchProgress.resumePosition(key) else 0L
         if (casting) { /* the TV is playing; keep the local player stopped */ } else if (saved > 0) askResume(saved) else initPlayer()
@@ -654,6 +656,26 @@ class PlayerActivity : AppCompatActivity() {
         WatchProgress.save(key, pos, duration)
     }
 
+    private var lastHealthAt = 0L
+
+    /** One line every five minutes while playing: memory, storage, threads, open files. A log of a long session shows what grows. */
+    private fun logHealth() {
+        try {
+            val rt = Runtime.getRuntime()
+            val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            val dm = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+            val status = try { java.io.File("/proc/self/status").readLines() } catch (_: Exception) { emptyList() }
+            val threads = status.firstOrNull { it.startsWith("Threads:") }?.substringAfter(':')?.trim() ?: "?"
+            val fds = try { java.io.File("/proc/self/fd").list()?.size?.toString() ?: "?" } catch (_: Exception) { "?" }
+            val ts = timeshift?.let { "${(it.writtenBytes() - it.baseBytes()) shr 20} MB stored" } ?: "none"
+            AppLog.i("Health", "heap ${(rt.totalMemory() - rt.freeMemory()) shr 20}/${rt.maxMemory() shr 20} MB, " +
+                "native ${android.os.Debug.getNativeHeapAllocatedSize() shr 20} MB, pss ${dm.totalPss shr 10} MB, " +
+                "system free ${mi.availMem shr 20} MB${if (mi.lowMemory) " (LOW)" else ""}, storage free ${TimeshiftServer.freeSpaceBytes(this) shr 20} MB, " +
+                "timeshift $ts, threads $threads, open files $fds")
+        } catch (_: Throwable) {}
+    }
+
     private fun releasePlayer() {
         player?.let { AppLog.i(TAG, "release pos=${it.currentPosition} state=${stateName(it.playbackState)}") }
         player?.release()
@@ -1011,6 +1033,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun updateStatus() {
         val p = player ?: return
         refreshNowPlaying()
+        SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > 300_000L) { lastHealthAt = t; logHealth() } }
         if (!isLive) saveProgress()
         watchdog(p)
         if (p.playbackState == Player.STATE_BUFFERING && pendingRetry == null) {
