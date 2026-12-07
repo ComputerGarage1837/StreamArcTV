@@ -60,9 +60,17 @@ data class Stream(
     val year: String?,
     @SerializedName(value = "releaseDate", alternate = ["release_date", "releasedate"]) val releaseDate: String?
 ) {
-    /** Genre names from the panel's free-text genre field ("Comedy, Drama" → [Comedy, Drama]). */
+    /**
+     * Genre names from the panel's free-text genre field ("Comedy, Drama" → [Comedy, Drama]). Worked out once per item
+     * and remembered: building the VOD home asks for them hundreds of thousands of times over a 24,000-title catalogue,
+     * and splitting the text afresh each time took several seconds on a TV box.
+     */
     val genres: List<String>
-        get() = genre.orEmpty().split(',', '/', '|', ';').map { it.trim() }.filter { it.length in 2..30 }.distinct()
+        get() = genresCache ?: genre.orEmpty().split(',', '/', '|', ';').map { it.trim() }.filter { it.length in 2..30 }.distinct()
+            .also { genresCache = it }
+
+    /** Not part of the data: excluded from saving and from equality. */
+    @Transient private var genresCache: List<String>? = null
 
     /** Every category this item belongs to (some panels send a list as well as the single id). */
     val allCategoryIds: List<String>
