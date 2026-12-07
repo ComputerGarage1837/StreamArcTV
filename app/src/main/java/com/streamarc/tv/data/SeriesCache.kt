@@ -13,6 +13,8 @@ object SeriesCache {
         return eps
     }
 
+    fun clear() = synchronized(cache) { cache.clear() }
+
     /** Episodes in viewing order: by season, then episode number. */
     fun ordered(eps: List<Episode>): List<Episode> = eps.sortedWith(compareBy({ it.season }, { it.number }))
 }

@@ -11,6 +11,9 @@ version is shown to users inside the app when an update is available.
 - The log starting a new thread for every line it wrote. When storage was busy (the rewind buffer recording a channel) and the player logged many lines a second, those threads piled up. The log now uses a single writer.
 - The stalled-playback check writing a log line four times a second after it had already given up.
 
+### Changed
+- Live TV and Video on Demand no longer both sit in memory. Opening Live TV lets go of the movie and show lists, and opening VOD lets go of the TV guide and channel lists. Both stay saved on the box, so switching back loads them from storage (a few seconds on a slow box) instead of downloading them again. This leaves much more memory free while a channel or movie plays.
+
 ## v1.0.90 — 2026-12-07
 
 ### Fixed

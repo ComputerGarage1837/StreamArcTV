@@ -86,6 +86,7 @@ class BrowseActivity : AppCompatActivity() {
         Edge.pad(b.root)
         prefs = Prefs(this)
         service = Service.valueOf(intent.getStringExtra(EXTRA_SERVICE) ?: Service.LIVE.name)
+        com.streamarc.tv.data.MemoryScope.enter(this, service)
 
         val acct = prefs.account(service)
         if (acct == null) {

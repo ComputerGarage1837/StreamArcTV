@@ -22,6 +22,8 @@ object Tmdb {
     class Info(val cast: List<Cast>, val similarTitles: List<String>)
 
     private val cache = ConcurrentHashMap<String, Info>()
+
+    fun clearMemory() = cache.clear()
     private val none = Info(emptyList(), emptyList())
 
     /** Drops the clutter providers put in names: "EN - Title (2019) 4K [Multi-Sub]". */
