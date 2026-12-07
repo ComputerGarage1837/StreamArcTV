@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "packageName": "com.computergarage.streamarctv.windows",
-  "versionName": "1.1.35",
-  "versionCode": 10135,
+  "versionName": "1.1.36",
+  "versionCode": 10136,
   "setup": {
-    "assetName": "Stream-Arc-TV-Setup-1.1.35.exe",
-    "sha256": "8dcd96b5b1660a3a97505df6ac2e61fa6f9b0cc8576ada3d89e45f898cec311f",
-    "sizeBytes": 105577864
+    "assetName": "Stream-Arc-TV-Setup-1.1.36.exe",
+    "sha256": "3ebd6631b35d25a8cb179e68728eaf7fd9347577fbe1536f2625d410efd7e0fa",
+    "sizeBytes": 105574302
   },
   "zip": {
-    "assetName": "Stream-Arc-TV-Windows-1.1.35-x64.zip",
-    "sha256": "c7274bd1086439b46c81313d749f798531e4a05c44308368333cb64ab6bace0a",
-    "sizeBytes": 152914563
+    "assetName": "Stream-Arc-TV-Windows-1.1.36-x64.zip",
+    "sha256": "48ac629cf0a1edc7c9989d44b074a1a88348d11888ea49dbafb5af079f9a1a4e",
+    "sizeBytes": 152920580
   }
 }
