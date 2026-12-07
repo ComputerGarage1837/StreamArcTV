@@ -31,6 +31,8 @@ android {
         buildConfigField("String", "GITHUB_REPO", "\"${prop("GITHUB_REPO", "ComputerGarage1837/StreamArcTV")}\"")
         buildConfigField("String", "LIVE_URL", "\"${prop("LIVE_URL", "https://mediahere.ca/")}\"")
         buildConfigField("String", "VOD_URL", "\"${prop("VOD_URL", "https://onlypuds.fans:2083/")}\"")
+        // Where crash and failure reports go (empty: reporting off).
+        buildConfigField("String", "SENTRY_DSN", "\"${prop("SENTRY_DSN", "")}\"")
     }
 
     signingConfigs {

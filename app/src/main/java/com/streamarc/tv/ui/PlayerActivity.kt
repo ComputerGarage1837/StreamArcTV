@@ -301,6 +301,7 @@ class PlayerActivity : AppCompatActivity() {
         hideNext()
         cancelRetry()
         releasePlayer()
+        com.streamarc.tv.util.CrashReporter.clearPlaying(this)
         deleteIfWatchedDownload()
     }
 
@@ -609,6 +610,7 @@ class PlayerActivity : AppCompatActivity() {
                     .build()
             )
         }
+        com.streamarc.tv.util.CrashReporter.markPlaying(this, title, isLive)
         if (startPositionMs > 0) p.setMediaItem(item.build(), startPositionMs) else p.setMediaItem(item.build())
         startPositionMs = 0
         p.playWhenReady = true

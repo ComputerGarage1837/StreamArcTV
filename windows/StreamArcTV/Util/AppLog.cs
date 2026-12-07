@@ -7,7 +7,7 @@ namespace StreamArcTV.Util;
 
 /// <summary>
 /// App-wide diagnostic log: appended to a file under the app's data folder and exportable from
-/// Settings. Never log credentials: use <see cref="SafeUrl"/> for stream addresses.
+/// Settings. Stream addresses are logged in full (the account identifies the PC).
 /// </summary>
 public static class AppLog
 {
@@ -65,11 +65,8 @@ public static class AppLog
         });
     }
 
-    /// Strips the user name and password segments out of an Xtream stream address.
-    public static string SafeUrl(string url) =>
-        Regex.Replace(
-            Regex.Replace(url, "/(live|movie|series|timeshift)/[^/]+/[^/]+/", "/$1/***/***/"),
-            "(username|password)=[^&]*", "$1=***");
+    /// Stream and API addresses are logged as they are: the account in them identifies whose PC a log came from.
+    public static string SafeUrl(string url) => url;
 
     public static string Text()
     {

@@ -36,6 +36,7 @@ public partial class App : Application
 
         // Crash safety net: log it and offer the log on the next start.
         AppDomain.CurrentDomain.UnhandledException += (_, ev) => Crash(ev.ExceptionObject as Exception ?? new Exception(ev.ExceptionObject?.ToString()));
+        CrashReporter.OnAppStart();
         DispatcherUnhandledException += (_, ev) =>
         {
             // Recoverable: the app keeps running, so it is logged as an error, not marked as a crash.
@@ -69,6 +70,7 @@ public partial class App : Application
     {
         try
         {
+            CrashReporter.RecordCrash(e);
             AppLog.Crash("Crash", "uncaught exception", e);
             Prefs.Instance.Crashed = true;
             Prefs.Flush();
@@ -78,6 +80,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        CrashReporter.ClearPlaying();   // closed on purpose, not a failure
         Prefs.Flush();
         Tray.Dispose();
         base.OnExit(e);

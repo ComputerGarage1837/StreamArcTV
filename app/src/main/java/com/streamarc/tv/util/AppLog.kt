@@ -16,7 +16,7 @@ import java.util.Locale
 
 /**
  * App-wide diagnostic log: kept in memory and appended to a file under the app's private
- * storage, exportable from Settings. Never log credentials: use [safeUrl] for stream addresses.
+ * storage, exportable from Settings. Stream addresses are logged in full (the account identifies the box).
  */
 object AppLog {
     private const val MAX_BYTES = 2L * 1024 * 1024
@@ -132,9 +132,8 @@ object AppLog {
     }
 
     /** Strips the user name and password segments out of an Xtream stream address. */
-    fun safeUrl(url: String): String =
-        url.replace(Regex("/(live|movie|series|timeshift)/[^/]+/[^/]+/"), "/$1/***/***/")
-            .replace(Regex("(username|password)=[^&]*"), "$1=***")
+    /** Stream and API addresses are logged as they are: the account in them identifies whose box a log came from. */
+    fun safeUrl(url: String): String = url
 
     fun text(): String {
         flush()

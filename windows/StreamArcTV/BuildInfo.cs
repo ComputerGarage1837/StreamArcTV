@@ -17,6 +17,8 @@ public static class BuildInfo
     public static readonly string GitHubRepo = Meta("GitHubRepo", "ComputerGarage1837/StreamArcTV");
     public static readonly string LiveUrl = Meta("LiveUrl", "");
     public static readonly string VodUrl = Meta("VodUrl", "");
+    /// Where crash and failure reports go (empty: reporting off).
+    public static readonly string SentryDsn = Meta("SentryDsn", "");
 
     /// major*10000 + minor*100 + patch, the same formula as the Android build.
     public static int VersionCodeFrom(string v)
