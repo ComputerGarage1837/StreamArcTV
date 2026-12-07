@@ -77,6 +77,10 @@ class SeriesActivity : AppCompatActivity() {
                 b.progress.visibility = View.GONE
                 b.txtError.text = com.streamarc.tv.data.Diagnose.explain(this@SeriesActivity, e)
                 b.txtError.visibility = View.VISIBLE
+                if (com.streamarc.tv.data.Diagnose.isNetworkish(e)) {
+                    b.txtError.append("\n\n" + getString(R.string.retrying_when_back))
+                    com.streamarc.tv.util.NetworkWatch.retryWhenBack(this@SeriesActivity, "series page") { recreate() }
+                }
             }
         }
     }

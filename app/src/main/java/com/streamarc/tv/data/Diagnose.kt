@@ -47,8 +47,22 @@ object Diagnose {
         return verdict
     }
 
+    /** True for failures that a returning connection (or a corrected clock) can fix: worth retrying by itself. */
+    fun isNetworkish(e: Throwable): Boolean {
+        val root = rootCause(e)
+        return e is XtreamApi.NetworkException || root is UnknownHostException || root is SocketTimeoutException ||
+            root is ConnectException || hasCause<SSLException>(e) || isCertTrust(e)
+    }
+
+    private fun clockMessage(): String =
+        "The box's date is wrong (it shows ${java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US).format(java.util.Date())}), " +
+            "so secure connections fail. Boxes set the date from the internet shortly after starting up; if it doesn't correct " +
+            "itself, set it in the box's Settings under Date & time."
+
     private suspend fun explainInner(context: Context, e: Throwable): String {
         val root = rootCause(e)
+        // Right after a restart the clock can be months behind until it is set from the internet.
+        if (com.streamarc.tv.util.NetworkWatch.clockWrong() && hasNetwork(context) && isNetworkish(e)) return clockMessage()
         // A certificate the device doesn't trust is not a network problem: say so before probing the internet.
         if (isCertTrust(e)) return CERT_TRUST_MESSAGE
         val networkish = e is XtreamApi.NetworkException || root is UnknownHostException || root is SocketTimeoutException ||

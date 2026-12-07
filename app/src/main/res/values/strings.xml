@@ -408,4 +408,5 @@
     <string name="log_sent_saved_fmt">Log sent to support and saved to:\n%1$s</string>
     <string name="log_saved_not_sent_fmt">Couldn\'t send the log to support (check the internet). It was saved to:\n%1$s</string>
     <string name="log_send_failed">Couldn\'t send or save the log.</string>
+    <string name="retrying_when_back">This screen will try again by itself as soon as the connection is back.</string>
 </resources>
