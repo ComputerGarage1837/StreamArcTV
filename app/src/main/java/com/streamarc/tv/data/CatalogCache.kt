@@ -123,6 +123,12 @@ object CatalogCache {
         context.cacheDir.listFiles()?.filter { it.name.startsWith("catalog_") }?.forEach { it.delete() }
     }
 
+    /** Forgets [service]'s lists in memory (they stay on storage); see MemoryScope. */
+    fun dropMemory(service: Service) {
+        synchronized(lists) { lists.keys.removeAll { it.startsWith(service.name + "_") } }
+        synchronized(this) { newSource = null; newResult = emptyList() }
+    }
+
     private var newSource: List<Stream>? = null
     private var newLimit = 0
     private var newResult: List<Stream> = emptyList()

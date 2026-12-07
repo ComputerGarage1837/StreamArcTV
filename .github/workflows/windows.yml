@@ -65,9 +65,10 @@ jobs:
       - name: Publish (self-contained, x64)
         env:
           V: ${{ steps.ver.outputs.name }}
+          REPORT_WEBHOOK: ${{ secrets.REPORT_WEBHOOK }}
         run: |
           dotnet publish windows/StreamArcTV/StreamArcTV.csproj -c Release -r win-x64 --self-contained true \
-            -p:Version="$V" -p:GitHubRepo="${GITHUB_REPOSITORY}" -p:DebugType=none -p:DebugSymbols=false \
+            -p:Version="$V" -p:GitHubRepo="${GITHUB_REPOSITORY}" -p:ReportWebhook="$REPORT_WEBHOOK" -p:DebugType=none -p:DebugSymbols=false \
             -o out/StreamArcTV
 
       - name: Package

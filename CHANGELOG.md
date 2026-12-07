@@ -3,6 +3,17 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.91 — 2026-12-07
+
+### Fixed
+- A hidden second player left running after leaving the player. When closing a channel took longer than half a second (common on slower boxes), the player reported a "timeout" error during the close, and the app treated that as a dropped connection and reconnected, starting a new player, and with the rewind buffer on, a new recording of the channel, after the screen had already been left. That player kept downloading, decoding and writing to storage in the background until the app was restarted, and each one also used up one of the account's connections. Players are now only ever started while the player screen is showing, errors from a player that is being closed are ignored, and closing the screen always releases the player.
+- The player's memory limit not being respected. Until 3 minutes of a movie (20 seconds of a live channel) were loaded, the player ignored its memory limit, which on a 224 MB box could run the app out of memory, and when playing back from the rewind buffer that much can load in seconds. The limit is now always enforced; playback still starts after one second.
+- The log starting a new thread for every line it wrote. When storage was busy (the rewind buffer recording a channel) and the player logged many lines a second, those threads piled up. The log now uses a single writer.
+- The stalled-playback check writing a log line four times a second after it had already given up.
+
+### Changed
+- Live TV and Video on Demand no longer both sit in memory. Opening Live TV lets go of the movie and show lists, and opening VOD lets go of the TV guide and channel lists. Both stay saved on the box, so switching back loads them from storage (a few seconds on a slow box) instead of downloading them again. This leaves much more memory free while a channel or movie plays.
+
 ## v1.0.90 — 2026-12-07
 
 ### Fixed

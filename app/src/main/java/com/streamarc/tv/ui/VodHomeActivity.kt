@@ -95,6 +95,7 @@ class VodHomeActivity : AppCompatActivity() {
         Edge.pad(b.root)
         prefs = Prefs(this)
         service = Service.valueOf(intent.getStringExtra(EXTRA_SERVICE) ?: Service.VOD.name)
+        com.streamarc.tv.data.MemoryScope.enter(this, service)
         val acct = prefs.account(service)
         if (acct == null) { startActivity(LoginActivity.intent(this, service)); finish(); return }
         account = acct

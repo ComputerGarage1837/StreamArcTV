@@ -8,10 +8,12 @@ class StreamArcApp : Application() {
         instance = this
         com.streamarc.tv.util.AppLog.init(this)
         com.streamarc.tv.util.AppLog.logPreviousExits(this)
+        com.streamarc.tv.util.CrashReporter.onAppStart(this)
         com.streamarc.tv.data.Format.init(this)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
+                com.streamarc.tv.util.CrashReporter.recordCrash(this, thread.name, error)
                 com.streamarc.tv.util.AppLog.crash("Crash", "uncaught exception on ${thread.name}", error)
                 com.streamarc.tv.data.Prefs(this).crashed = true
             } catch (_: Throwable) {}

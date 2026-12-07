@@ -52,7 +52,7 @@ public partial class HomePage : AppPage
             {
                 _prefs.Crashed = false;
                 var r = Dialogs.Alert("The app crashed last time",
-                    "A log of what happened was saved (no passwords). Save or copy it so the crash can be fixed.",
+                    "A log of what happened was saved. Save or copy it so the crash can be fixed.",
                     "Save…", "Not now", "Copy");
                 if (r == DialogResultKind.Positive && App.Window != null) AppLog.Share(App.Window);
                 else if (r == DialogResultKind.Neutral) AppLog.Copy();

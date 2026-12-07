@@ -313,6 +313,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun exportLogs() {
         val items = arrayOf(
+            getString(R.string.send_log_support),
             getString(R.string.save_log_file),
             getString(R.string.share_log),
             getString(R.string.copy_log),
@@ -322,14 +323,36 @@ class SettingsActivity : AppCompatActivity() {
             .setTitle(R.string.export_logs)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> saveLog(this)
-                    1 -> com.streamarc.tv.util.AppLog.share(this)
-                    2 -> com.streamarc.tv.util.AppLog.copy(this)
+                    0 -> sendLogToSupport()
+                    1 -> saveLog(this)
+                    2 -> com.streamarc.tv.util.AppLog.share(this)
+                    3 -> com.streamarc.tv.util.AppLog.copy(this)
                     else -> { com.streamarc.tv.util.AppLog.clear(); Toast.makeText(this, R.string.log_cleared, Toast.LENGTH_SHORT).show() }
                 }
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    /** Saves a local copy and uploads the log to the support channel. */
+    private fun sendLogToSupport() {
+        val where = try { com.streamarc.tv.util.AppLog.save(this) } catch (_: Exception) { null }
+        Toast.makeText(this, R.string.log_sending, Toast.LENGTH_SHORT).show()
+        com.streamarc.tv.util.CrashReporter.sendLog(this, "") { ok ->
+            runOnUiThread {
+                val msg = when {
+                    ok && where != null -> getString(R.string.log_sent_saved_fmt, where)
+                    ok -> getString(R.string.log_sent)
+                    where != null -> getString(R.string.log_saved_not_sent_fmt, where)
+                    else -> getString(R.string.log_send_failed)
+                }
+                FocusDialog(this)
+                    .setTitle(R.string.export_logs)
+                    .setMessage(msg)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
     }
 
     // ---- Diagnostics -------------------------------------------------------

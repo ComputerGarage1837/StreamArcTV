@@ -32,6 +32,7 @@
     <AssemblyMetadata Include="GitHubRepo" Value="$(GitHubRepo)" />
     <AssemblyMetadata Include="LiveUrl" Value="$(LiveUrl)" />
     <AssemblyMetadata Include="VodUrl" Value="$(VodUrl)" />
+    <AssemblyMetadata Include="ReportWebhook" Value="$(ReportWebhook)" />
   </ItemGroup>
 
   <ItemGroup>

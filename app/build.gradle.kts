@@ -31,6 +31,8 @@ android {
         buildConfigField("String", "GITHUB_REPO", "\"${prop("GITHUB_REPO", "ComputerGarage1837/StreamArcTV")}\"")
         buildConfigField("String", "LIVE_URL", "\"${prop("LIVE_URL", "https://mediahere.ca/")}\"")
         buildConfigField("String", "VOD_URL", "\"${prop("VOD_URL", "https://onlypuds.fans:2083/")}\"")
+        // Discord webhook that crash and failure reports are posted to (empty: reporting off).
+        buildConfigField("String", "REPORT_WEBHOOK", "\"${prop("REPORT_WEBHOOK", "")}\"")
     }
 
     signingConfigs {

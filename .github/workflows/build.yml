@@ -101,6 +101,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'streamarctv' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           GITHUB_REPO: ${{ github.repository }}
+          REPORT_WEBHOOK: ${{ secrets.REPORT_WEBHOOK }}
         run: |
           ./gradlew --no-daemon assembleRelease \
             -PVERSION_NAME="${{ steps.ver.outputs.name }}" \

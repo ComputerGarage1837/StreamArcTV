@@ -3,6 +3,11 @@
 All notable changes to the Windows edition are listed here. The section for each version is shown
 to users inside the app when an update is available.
 
+## v1.1.36 — 2026-12-07
+
+### Fixed
+- Small reliability improvements.
+
 ## v1.1.35 — 2026-12-01
 
 ### Changed

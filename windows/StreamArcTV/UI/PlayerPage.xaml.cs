@@ -164,6 +164,7 @@ public partial class PlayerPage : AppPage
         HideNext();
         CancelRetry();
         ReleasePlayer();
+        CrashReporter.ClearPlaying();
         DeleteIfWatchedDownload();
     }
 
@@ -338,6 +339,7 @@ public partial class PlayerPage : AppPage
     private void InitPlayer()
     {
         if (_player != null || _dead) return;
+        CrashReporter.MarkPlaying(_title, _isLive);
         ErrorBox.Visibility = Visibility.Collapsed;
         BtnRetry.Content = "Retry";
         _pausedTotalMs = 0; _pausedSince = 0; _behindNow = false; _itemFromBytes = 0;

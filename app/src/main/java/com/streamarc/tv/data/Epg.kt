@@ -458,4 +458,10 @@ object EpgCache {
     }
 
     fun clear() = synchronized(cache) { cache.clear() }
+
+    /** Forgets [service]'s TV guide and per-channel listings in memory (the guide stays on storage); see MemoryScope. */
+    fun dropMemory(service: Service) {
+        synchronized(guides) { guides.remove(service) }
+        synchronized(cache) { cache.keys.removeAll { it.startsWith(service.name + "/") } }
+    }
 }

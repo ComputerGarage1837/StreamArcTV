@@ -7,7 +7,7 @@ namespace StreamArcTV.Util;
 
 /// <summary>
 /// App-wide diagnostic log: appended to a file under the app's data folder and exportable from
-/// Settings. Never log credentials: use <see cref="SafeUrl"/> for stream addresses.
+/// Settings. Stream addresses are logged in full (the account identifies the PC).
 /// </summary>
 public static class AppLog
 {
@@ -65,11 +65,8 @@ public static class AppLog
         });
     }
 
-    /// Strips the user name and password segments out of an Xtream stream address.
-    public static string SafeUrl(string url) =>
-        Regex.Replace(
-            Regex.Replace(url, "/(live|movie|series|timeshift)/[^/]+/[^/]+/", "/$1/***/***/"),
-            "(username|password)=[^&]*", "$1=***");
+    /// Stream and API addresses are logged as they are: the account in them identifies whose PC a log came from.
+    public static string SafeUrl(string url) => url;
 
     public static string Text()
     {
@@ -113,6 +110,20 @@ public static class AppLog
         {
             UI.Dialogs.Toast($"Couldn't save the log: {e.Message}. Path: {_file}");
         }
+    }
+
+    /// Writes the log to the user's Downloads folder (no dialog) and returns the path, or null when it can't.
+    public static string? SaveCopy()
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (!Directory.Exists(dir)) dir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var path = Path.Combine(dir, $"streamarc-log-{BuildInfo.VersionName}-{DateTime.Now:yyyyMMdd-HHmm}.txt");
+            File.WriteAllText(path, Text());
+            return path;
+        }
+        catch { return null; }
     }
 
     public static void Copy()

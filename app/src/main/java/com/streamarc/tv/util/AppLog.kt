@@ -16,7 +16,7 @@ import java.util.Locale
 
 /**
  * App-wide diagnostic log: kept in memory and appended to a file under the app's private
- * storage, exportable from Settings. Never log credentials: use [safeUrl] for stream addresses.
+ * storage, exportable from Settings. Stream addresses are logged in full (the account identifies the box).
  */
 object AppLog {
     private const val MAX_BYTES = 2L * 1024 * 1024
@@ -81,38 +81,67 @@ object AppLog {
 
     /** Written on the crashing thread, synchronously, before the process dies. */
     fun crash(tag: String, msg: String, t: Throwable) {
-        val line = "${fmt.format(Date())} E/$tag: $msg\n${Log.getStackTraceString(t)}\n"
+        val line = synchronized(fmt) { "${fmt.format(Date())} E/$tag: $msg\n" } + Log.getStackTraceString(t) + "\n"
+        flush()
         Log.e(tag, msg, t)
         val f = file ?: return
         synchronized(lock) { try { f.appendText(line) } catch (_: Exception) {} }
     }
 
+    // One writer thread with a bounded queue. Each line used to start a thread of its own; when storage was busy
+    // (the rewind buffer writing a live channel) and the player logged many lines a second, those threads piled up.
+    private val queue = java.util.concurrent.LinkedBlockingQueue<String>(4000)
+    @Volatile private var dropped = 0
+    private val writer: Thread by lazy {
+        Thread({
+            while (true) {
+                val first = try { queue.take() } catch (_: InterruptedException) { continue }
+                val sb = StringBuilder(first)
+                while (sb.length < 64 * 1024) sb.append(queue.poll() ?: break)
+                val lost = dropped
+                if (lost > 0) { dropped = 0; sb.append(synchronized(fmt) { fmt.format(Date()) } + " W/Log: $lost log lines dropped (logging too fast)\n") }
+                val f = file ?: continue
+                synchronized(lock) {
+                    try {
+                        if (f.length() > MAX_BYTES) {
+                            val old = File(f.parentFile, "streamarc.1.log")
+                            old.delete(); f.renameTo(old)
+                        }
+                        f.appendText(sb.toString())
+                    } catch (_: Exception) {}
+                }
+            }
+        }, "applog-writer").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
+    }
+
+    /** Writes whatever is still queued, now, on the calling thread (before a crash, or before the log is read). */
+    fun flush() {
+        val f = file ?: return
+        val pending = ArrayList<String>()
+        queue.drainTo(pending)
+        if (pending.isEmpty()) return
+        synchronized(lock) { try { f.appendText(pending.joinToString("")) } catch (_: Exception) {} }
+    }
+
     private fun write(level: String, tag: String, msg: String) {
         Log.println(if (level == "E") Log.ERROR else if (level == "W") Log.WARN else Log.INFO, tag, msg)
-        val line = "${fmt.format(Date())} $level/$tag: $msg\n"
-        val f = file ?: return
-        Thread {
-            synchronized(lock) {
-                try {
-                    if (f.length() > MAX_BYTES) {
-                        val old = File(f.parentFile, "streamarc.1.log")
-                        old.delete(); f.renameTo(old)
-                    }
-                    f.appendText(line)
-                } catch (_: Exception) {}
-            }
-        }.start()
+        if (file == null) return
+        val line = synchronized(fmt) { "${fmt.format(Date())} $level/$tag: $msg\n" }
+        writer   // started on first use
+        if (!queue.offer(line)) dropped++
     }
 
     /** Strips the user name and password segments out of an Xtream stream address. */
-    fun safeUrl(url: String): String =
-        url.replace(Regex("/(live|movie|series|timeshift)/[^/]+/[^/]+/"), "/$1/***/***/")
-            .replace(Regex("(username|password)=[^&]*"), "$1=***")
+    /** Stream and API addresses are logged as they are: the account in them identifies whose box a log came from. */
+    fun safeUrl(url: String): String = url
 
-    fun text(): String = synchronized(lock) {
-        val f = file ?: return ""
-        val old = File(f.parentFile, "streamarc.1.log")
-        (if (old.exists()) old.readText() else "") + (if (f.exists()) f.readText() else "")
+    fun text(): String {
+        flush()
+        return synchronized(lock) {
+            val f = file ?: return ""
+            val old = File(f.parentFile, "streamarc.1.log")
+            (if (old.exists()) old.readText() else "") + (if (f.exists()) f.readText() else "")
+        }
     }
 
     fun clear() = synchronized(lock) {

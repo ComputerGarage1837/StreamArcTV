@@ -124,7 +124,7 @@
     <string name="movie">Movie</string>
     <string name="vod_home_loading">Loading your library…</string>
     <string name="export_logs">Export logs</string>
-    <string name="export_logs_msg">The app keeps a log of playback, downloads and errors (no passwords). Share it as a text file, or copy it to the clipboard.</string>
+    <string name="export_logs_msg">The app keeps a log of playback, downloads and errors. Share it as a text file, or copy it to the clipboard.</string>
     <string name="save_log_file">Save as a file (Downloads folder)</string>
     <string name="share_log">Share with another app…</string>
     <string name="copy_log">Copy to the clipboard</string>
@@ -137,7 +137,7 @@
     <string name="clear_log">Clear</string>
     <string name="log_cleared">Log cleared.</string>
     <string name="crash_title">The app crashed last time</string>
-    <string name="crash_msg">A log of what happened was kept (no passwords). Save it as a file or share it so the crash can be fixed.</string>
+    <string name="crash_msg">A log of what happened was kept. Save it as a file or share it so the crash can be fixed.</string>
     <string name="not_now">Not now</string>
     <string name="auto_play_next">Auto-play the next episode</string>
     <string name="downloads_wifi_only">Download only on Wi-Fi / Ethernet</string>
@@ -402,4 +402,10 @@
     <string name="user_skip">Continue without a user</string>
     <string name="user_back">Back</string>
     <string name="out_of_memory_list">This device ran out of memory loading the list. Close other apps and try again.</string>
+    <string name="send_log_support">Send to support (keeps a copy too)</string>
+    <string name="log_sending">Sending the log to support…</string>
+    <string name="log_sent">Log sent to support.</string>
+    <string name="log_sent_saved_fmt">Log sent to support and saved to:\n%1$s</string>
+    <string name="log_saved_not_sent_fmt">Couldn\'t send the log to support (check the internet). It was saved to:\n%1$s</string>
+    <string name="log_send_failed">Couldn\'t send or save the log.</string>
 </resources>
