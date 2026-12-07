@@ -127,6 +127,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            checkProviderRestart()
             updateStatus()
             handler.postDelayed(this, 250)
         }
@@ -599,6 +600,7 @@ class PlayerActivity : AppCompatActivity() {
             // Storage timeshift works on the raw MPEG-TS stream; swap an HLS address for it.
             val tsUrl = url.replace(Regex("\\.m3u8$"), ".ts")
             timeshift = TimeshiftServer(this, tsUrl, level.diskMinutes * 60_000L)
+            seenGeneration = 0
             playUrl = timeshift!!.localUrl
         }
         val item = MediaItem.Builder().setUri(playUrl)
@@ -771,6 +773,30 @@ class PlayerActivity : AppCompatActivity() {
         updateStatus()
     }
 
+    /** Relay generation the current player item was opened against. */
+    private var seenGeneration = 0
+
+    /**
+     * When the provider drops and restarts a channel, the relay starts its readers again at the live point, but the
+     * player used to carry on with the old timeline: it saw "half an hour buffered", sat there buffering and only
+     * recovered when the stall check reset it 15-40 seconds later. Reopen at live straight away instead.
+     */
+    private fun checkProviderRestart() {
+        val ts = timeshift ?: return
+        val p = player ?: return
+        val g = ts.generation
+        if (g == seenGeneration) return
+        seenGeneration = g
+        AppLog.i(TAG, "provider restarted the stream; reopening at live")
+        cancelPendingSeek()
+        pausedTotalMs = 0L; pausedSince = 0L
+        val wasPlaying = p.playWhenReady
+        itemFromBytes = ts.liveStartOffset()
+        p.setMediaItem(MediaItem.fromUri(ts.urlLive()))
+        p.prepare()
+        p.playWhenReady = wasPlaying
+    }
+
     private fun goLive() {
         cancelPendingSeek()
         val p = player ?: return
@@ -778,7 +804,7 @@ class PlayerActivity : AppCompatActivity() {
         val ts = timeshift
         when {
             ts != null -> {
-                itemFromBytes = (ts.writtenBytes() - 512L * 1024).coerceAtLeast(ts.baseBytes())
+                itemFromBytes = ts.liveStartOffset()
                 p.setMediaItem(MediaItem.fromUri(ts.urlLive()))
                 p.prepare()
                 p.play()

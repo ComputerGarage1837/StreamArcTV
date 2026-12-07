@@ -80,22 +80,43 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     /** Absolute byte offset the most recent reader connection started from. */
     @Volatile var lastStart = 0L; private set
     /** Bumped when the upstream connection was re-established after a drop (see [serve]). */
-    @Volatile private var generation = 0
+    /** Bumped when the upstream connection was re-established after a drop (see [serve]); the player watches it. */
+    @Volatile var generation = 0; private set
     private var lastResetAt = 0L
     private var reconnecting = false
 
     /** Own connection pool (so closing this channel cuts only its connection), sharing the threads of [baseClient]. */
     private val client = baseClient.newBuilder().connectionPool(okhttp3.ConnectionPool(1, 10, TimeUnit.SECONDS)).build()
 
+    private val openedAt = SystemClock.elapsedRealtime()
+    /** The relay that was most recent when this one opened; its hang-up is awaited before connecting. */
+    private val previousHangUp = lastHangUp
+    private val hungUp = java.util.concurrent.CountDownLatch(1).also { lastHangUp = it }
+
     init {
         Thread(::downloadLoop, "timeshift-download").apply { isDaemon = true }.start()
+        Thread({
+            try { Thread.sleep(NO_DATA_WARN_MS) } catch (_: InterruptedException) {}
+            if (!closed && synchronized(lock) { written } == 0L)
+                AppLog.w(TAG, "no data from the provider ${NO_DATA_WARN_MS / 1000}s after opening the channel (still connecting, or the account's connection is still held by the previous channel)")
+        }, "timeshift-nodata").apply { isDaemon = true }.start()
         Thread(::acceptLoop, "timeshift-accept").apply { isDaemon = true }.start()
     }
 
     // ---- Download side ----------------------------------------------------------
 
     private fun downloadLoop() {
+        // On accounts that allow one connection the provider refuses (or holds) a new channel while the previous
+        // channel's connection is still open, so let the previous relay finish hanging up first.
+        previousHangUp?.let { latch ->
+            if (latch.count > 0) {
+                val waitStart = SystemClock.elapsedRealtime()
+                try { latch.await(3, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+                AppLog.i(TAG, "waited ${SystemClock.elapsedRealtime() - waitStart}ms for the previous channel to hang up")
+            }
+        }
         var attempt = 0
+        var connections = 0
         var lastFailure = 0L
         var raf: RandomAccessFile? = null
         var chunkLen = 0L
@@ -104,8 +125,12 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
             try {
                 val req = Request.Builder().url(upstream).header("User-Agent", XtreamApi.USER_AGENT).header("Connection", "close").build()
                 val c = client.newCall(req).also { call = it }
+                val connectStart = SystemClock.elapsedRealtime()
                 c.execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    if (connections++ == 0)
+                        AppLog.i(TAG, "provider answered HTTP ${resp.code} in ${SystemClock.elapsedRealtime() - connectStart}ms" +
+                            "${if (resp.request.url.host != req.url.host) " (redirected to ${resp.request.url.host})" else ""}")
                     val input = resp.body?.byteStream() ?: throw IOException("Empty body")
                     while (!closed) {
                         val n = input.read(buf)
@@ -121,7 +146,10 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                         raf!!.write(buf, 0, n)
                         chunkLen += n
                         synchronized(lock) {
-                            if (firstByteAt == 0L) firstByteAt = SystemClock.elapsedRealtime()
+                            if (firstByteAt == 0L) {
+                                firstByteAt = SystemClock.elapsedRealtime()
+                                AppLog.i(TAG, "first video data ${firstByteAt - openedAt}ms after opening the channel")
+                            }
                             written += n
                             if (reconnecting) {
                                 reconnecting = false
@@ -278,7 +306,19 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     }
 
     /** Byte offset a little behind the newest data, so playback from there has something to read. */
-    private fun liveOffset(): Long = synchronized(lock) { (written - LIVE_HEADROOM).coerceAtLeast(base) }
+    private fun liveOffset(): Long = liveStartOffset()
+
+    /**
+     * Where "live" playback starts: about [LIVE_HEADROOM_MS] behind the newest data (at least [LIVE_HEADROOM] bytes).
+     * Starting only half a megabyte behind left a 1080p channel under a second of slack, and it stalled every couple
+     * of seconds after the provider restarted a stream.
+     */
+    fun liveStartOffset(): Long = synchronized(lock) {
+        val rate = if (written == 0L || firstByteAt == 0L) 0.0
+            else written.toDouble() / (SystemClock.elapsedRealtime() - firstByteAt).coerceAtLeast(1L)
+        val headroom = maxOf(LIVE_HEADROOM, (rate * LIVE_HEADROOM_MS).toLong())
+        (written - headroom).coerceAtLeast(base)
+    }
 
     /**
      * Stops the download and the server and deletes this channel's files. Returns at once: cancelling the upstream
@@ -291,11 +331,12 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         Thread({
             try { call?.cancel() } catch (_: Exception) {}
             try { client.connectionPool.evictAll() } catch (_: Exception) {}
+            hungUp.countDown()
             try { socket.close() } catch (_: IOException) {}
             synchronized(lock) { lock.notifyAll() }
             dir.deleteRecursively()
             active.remove(dir.name)
-        }, "timeshift-close").start()
+        }, "timeshift-close").apply { start() }
     }
 
     companion object {
@@ -307,6 +348,11 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val GIVE_UP_MS = 90_000L
         private const val RESET_MIN_INTERVAL_MS = 10_000L
         private const val LIVE_HEADROOM = 512L * 1024
+        private const val LIVE_HEADROOM_MS = 3_000L
+        private const val NO_DATA_WARN_MS = 10_000L
+
+        /** Counts down when the most recent relay has hung up on the provider; the next relay waits for it. */
+        @Volatile private var lastHangUp: java.util.concurrent.CountDownLatch? = null
 
         /** Folders of relays that are open in this process; [cleanup] leaves them alone. */
         private val active: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

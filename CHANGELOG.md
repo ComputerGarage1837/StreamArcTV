@@ -3,6 +3,13 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.93 — 2026-12-07
+
+### Fixed
+- Channels sometimes not loading when changing channel with the rewind buffer on. On accounts that allow one connection, the new channel could connect before the previous one had hung up, and the provider refused or held it. The new channel now waits (a fraction of a second, at most 3 seconds) for the previous one to close.
+- A frozen picture for up to 40 seconds when the provider restarted a channel mid-programme, followed by stuttering. The player now reopens at the live point straight away, with a few seconds of slack.
+- Small reliability improvements.
+
 ## v1.0.92 — 2026-12-07
 
 ### Fixed
