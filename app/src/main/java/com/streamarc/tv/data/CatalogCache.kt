@@ -140,7 +140,6 @@ object CatalogCache {
      * One pass over the list and no extra requests; the answer is remembered for the same list.
      */
     @Synchronized
-    @Synchronized
     fun newReleases(all: List<Stream>, limit: Int = 30): List<Stream> {
         if (all === newSource && limit == newLimit) return newResult
         val cal = java.util.Calendar.getInstance()
