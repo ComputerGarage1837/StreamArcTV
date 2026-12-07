@@ -552,7 +552,7 @@ class BrowseActivity : AppCompatActivity() {
                     selectCategory(all[1])
                 }
             } catch (e: Exception) {
-                showError(com.streamarc.tv.data.Diagnose.explain(this@BrowseActivity, e))
+                showError(com.streamarc.tv.data.Diagnose.explain(this@BrowseActivity, e), e)
             }
         }
     }
@@ -649,7 +649,7 @@ class BrowseActivity : AppCompatActivity() {
                 applyFilter()
                 setLoading(false)
             } catch (e: Exception) {
-                showError(com.streamarc.tv.data.Diagnose.explain(this@BrowseActivity, e))
+                showError(com.streamarc.tv.data.Diagnose.explain(this@BrowseActivity, e), e)
             }
         }
     }
@@ -899,10 +899,17 @@ class BrowseActivity : AppCompatActivity() {
         if (loading) b.txtEmpty.visibility = View.GONE
     }
 
-    private fun showError(msg: String) {
+    private var retryArmed = false
+
+    private fun showError(msg: String, e: Throwable? = null) {
         b.progress.visibility = View.GONE
-        b.txtError.text = msg
+        val retry = e != null && com.streamarc.tv.data.Diagnose.isNetworkish(e)
+        b.txtError.text = if (retry) msg + "\n\n" + getString(R.string.retrying_when_back) else msg
         b.txtError.visibility = View.VISIBLE
+        if (retry && !retryArmed) {
+            retryArmed = true
+            com.streamarc.tv.util.NetworkWatch.retryWhenBack(this, "${if (isLive) "live" else "VOD"} list") { recreate() }
+        }
     }
 
     // ---- Adapters ------------------------------------------------------

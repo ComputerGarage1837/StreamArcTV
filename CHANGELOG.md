@@ -3,6 +3,12 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.94 — 2026-12-07
+
+### Fixed
+- Nothing loading after the box restarts. Right after a restart a box's network can take a minute or two to come up, and its date starts months behind until it is set from the internet (secure connections fail until then). Screens that failed during that time stayed on their error until the box was restarted again. The home screen, channel and movie lists, VOD home and series pages now try again by themselves as soon as the connection is back and the date is right, and say so on screen.
+- A clearer message when the box's date is wrong, showing the date it has.
+
 ## v1.0.93 — 2026-12-07
 
 ### Fixed

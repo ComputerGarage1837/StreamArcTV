@@ -243,6 +243,10 @@ class VodHomeActivity : AppCompatActivity() {
                 if (movies.isEmpty()) {
                     b.txtError.text = com.streamarc.tv.data.Diagnose.explain(this@VodHomeActivity, e)
                     b.txtError.visibility = View.VISIBLE
+                    if (com.streamarc.tv.data.Diagnose.isNetworkish(e)) {
+                        b.txtError.append("\n\n" + getString(R.string.retrying_when_back))
+                        com.streamarc.tv.util.NetworkWatch.retryWhenBack(this@VodHomeActivity, "VOD home") { recreate() }
+                    }
                 }
             }
         }

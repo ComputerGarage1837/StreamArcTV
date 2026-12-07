@@ -305,6 +305,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Services whose status is waiting to be retried when the connection is back. */
+    private val retrying = HashSet<Service>()
+
     private fun refreshStatus(service: Service, view: TextView) {
         val account = prefs.account(service)
         render(account, view)
@@ -322,6 +325,11 @@ class MainActivity : AppCompatActivity() {
                 val why = com.streamarc.tv.data.Diagnose.explain(this@MainActivity, e)
                 view.text = why
                 view.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+                if (com.streamarc.tv.data.Diagnose.isNetworkish(e) && retrying.add(service))
+                    com.streamarc.tv.util.NetworkWatch.retryWhenBack(this@MainActivity, "${service.name} account status") {
+                        retrying.remove(service)
+                        refreshStatus(service, view)
+                    }
             }
         }
     }

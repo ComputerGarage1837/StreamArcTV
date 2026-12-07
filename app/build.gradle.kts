@@ -32,6 +32,8 @@ android {
         buildConfigField("String", "LIVE_URL", "\"${prop("LIVE_URL", "https://mediahere.ca/")}\"")
         buildConfigField("String", "VOD_URL", "\"${prop("VOD_URL", "https://onlypuds.fans:2083/")}\"")
         // Discord webhook that crash and failure reports are posted to (empty: reporting off).
+        // When this build was made: a box whose clock reads earlier than this has the wrong date.
+        buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
         buildConfigField("String", "REPORT_WEBHOOK", "\"${prop("REPORT_WEBHOOK", "")}\"")
     }
 
