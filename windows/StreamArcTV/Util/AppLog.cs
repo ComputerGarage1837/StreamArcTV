@@ -112,6 +112,20 @@ public static class AppLog
         }
     }
 
+    /// Writes the log to the user's Downloads folder (no dialog) and returns the path, or null when it can't.
+    public static string? SaveCopy()
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (!Directory.Exists(dir)) dir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var path = Path.Combine(dir, $"streamarc-log-{BuildInfo.VersionName}-{DateTime.Now:yyyyMMdd-HHmm}.txt");
+            File.WriteAllText(path, Text());
+            return path;
+        }
+        catch { return null; }
+    }
+
     public static void Copy()
     {
         try

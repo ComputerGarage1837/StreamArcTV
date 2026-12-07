@@ -61,6 +61,23 @@ object CrashReporter {
     private fun bootCount(context: Context): Int =
         if (Build.VERSION.SDK_INT >= 24) try { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) } catch (_: Exception) { -1 } else -1
 
+    /**
+     * Sends the current log to the support channel now, at the user's request from Settings (not a failure). Runs off
+     * the main thread and reports back true/false. Bypasses the daily limit, since the user asked for it.
+     */
+    fun sendLog(context: Context, note: String, onResult: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        if (!enabled) { onResult(false); return }
+        Thread({
+            val ok = try {
+                val report = buildReport(app, listOf(Finding("log-export", "Log sent from the app", "manual",
+                    "Sent by hand from Settings." + if (note.isNotBlank()) "\nNote: $note" else "")))
+                post(app, report)
+            } catch (e: Throwable) { AppLog.w(TAG, "manual log send failed: ${e.message}"); false }
+            onResult(ok)
+        }, "log-send").apply { isDaemon = true }.start()
+    }
+
     /** On app start: work out how the last run ended, build a report if it ended badly, and send what is queued. */
     fun onAppStart(context: Context) {
         val app = context.applicationContext
@@ -152,7 +169,7 @@ object CrashReporter {
 
     private fun reportDir(context: Context) = File(context.filesDir, "reports").apply { mkdirs() }
 
-    private fun queue(context: Context, found: List<Finding>) {
+    private fun buildReport(context: Context, found: List<Finding>): JSONObject {
         val prefs = Prefs(context)
         val live = prefs.account(Service.LIVE)
         val vod = prefs.account(Service.VOD)
@@ -171,15 +188,37 @@ object CrashReporter {
         }
         val log = AppLog.text().let { if (it.length > LOG_TAIL_BYTES) it.takeLast(LOG_TAIL_BYTES) else it }
         val who = (live?.username ?: vod?.username ?: "unknown").replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val report = JSONObject()
+        return JSONObject()
             .put("content", content)
             .put("files", JSONArray()
                 .put(JSONObject().put("name", "streamarc-$who-log.txt").put("text", full + "\n==== log ====\n" + log))
                 .apply { found.mapNotNull { it.trace }.firstOrNull()?.let { put(JSONObject().put("name", "streamarc-$who-system-trace.txt").put("text", it)) } })
+    }
+
+    private fun queue(context: Context, found: List<Finding>) {
         val dir = reportDir(context)
-        File(dir, "${System.currentTimeMillis()}.json").writeText(report.toString())
+        File(dir, "${System.currentTimeMillis()}.json").writeText(buildReport(context, found).toString())
         // Never let unsent reports pile up on the box.
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(MAX_QUEUED)?.forEach { it.delete() }
+    }
+
+    /** Posts one report to the webhook. Returns true on success, or on a permanent refusal (not worth retrying). */
+    private fun post(context: Context, report: JSONObject): Boolean {
+        val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("payload_json", JSONObject().put("username", "Stream Arc TV").put("content", report.optString("content")).toString())
+        val attached = report.optJSONArray("files") ?: JSONArray()
+        for (i in 0 until attached.length()) {
+            val a = attached.getJSONObject(i)
+            body.addFormDataPart("files[$i]", a.getString("name"), a.getString("text").toByteArray().toRequestBody("text/plain".toMediaType()))
+        }
+        val req = Request.Builder().url(BuildConfig.REPORT_WEBHOOK.trim()).post(body.build()).build()
+        return try {
+            com.streamarc.tv.data.XtreamApi.client.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) AppLog.w(TAG, "report webhook answered HTTP ${r.code}")
+                // 429: Discord is rate-limiting, try again later. Other refusals won't improve by retrying.
+                r.isSuccessful || (r.code in 400..499 && r.code != 429)
+            }
+        } catch (e: Exception) { AppLog.w(TAG, "couldn't send report: ${e.message}"); false }
     }
 
     private fun sendQueued(context: Context) {
@@ -192,22 +231,7 @@ object CrashReporter {
         for (f in files) {
             if (sentToday >= MAX_PER_DAY) { AppLog.i(TAG, "daily report limit reached; ${files.size} waiting"); break }
             val report = try { JSONObject(f.readText()) } catch (_: Exception) { f.delete(); continue }
-            val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
-                .addFormDataPart("payload_json", JSONObject().put("username", "Stream Arc TV").put("content", report.optString("content")).toString())
-            val attached = report.optJSONArray("files") ?: JSONArray()
-            for (i in 0 until attached.length()) {
-                val a = attached.getJSONObject(i)
-                body.addFormDataPart("files[$i]", a.getString("name"), a.getString("text").toByteArray().toRequestBody("text/plain".toMediaType()))
-            }
-            val req = Request.Builder().url(BuildConfig.REPORT_WEBHOOK.trim()).post(body.build()).build()
-            val ok = try {
-                com.streamarc.tv.data.XtreamApi.client.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) AppLog.w(TAG, "report webhook answered HTTP ${r.code}")
-                    // 429: Discord is rate-limiting, try again next start. Other refusals won't improve by retrying.
-                    r.isSuccessful || (r.code in 400..499 && r.code != 429)
-                }
-            } catch (e: Exception) { AppLog.w(TAG, "couldn't send report: ${e.message}"); false }
-            if (!ok) break
+            if (!post(context, report)) break
             f.delete()
             sentToday++
             s.edit().putLong("sent_day", today).putInt("sent_count", sentToday).apply()

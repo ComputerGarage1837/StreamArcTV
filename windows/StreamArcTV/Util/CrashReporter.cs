@@ -104,7 +104,7 @@ public static class CrashReporter
         Queue(found);
     }
 
-    private static void Queue(List<Finding> found)
+    private static JsonObject BuildReport(List<Finding> found)
     {
         var prefs = Prefs.Instance;
         var live = prefs.Account(Service.LIVE);
@@ -125,9 +125,51 @@ public static class CrashReporter
             ["content"] = content,
             ["files"] = new JsonArray(new JsonObject { ["name"] = $"streamarc-{who}-log.txt", ["text"] = full + "\n==== log ====\n" + log }),
         };
-        File.WriteAllText(Path.Combine(Dir, DateTime.UtcNow.Ticks + ".json"), report.ToJsonString());
+        return report;
+    }
+
+    private static void Queue(List<Finding> found)
+    {
+        File.WriteAllText(Path.Combine(Dir, DateTime.UtcNow.Ticks + ".json"), BuildReport(found).ToJsonString());
         foreach (var old in new DirectoryInfo(Dir).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc).Skip(MaxQueued))
             try { old.Delete(); } catch { }
+    }
+
+    /// Posts one report to the webhook. True on success, or on a permanent refusal (not worth retrying).
+    private static async Task<bool> Post(HttpClient http, JsonObject report)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(new JsonObject { ["username"] = "Stream Arc TV", ["content"] = report["content"]?.GetValue<string>() ?? "" }.ToJsonString(), Encoding.UTF8, "application/json"), "payload_json");
+        var i = 0;
+        foreach (var a in report["files"] as JsonArray ?? new JsonArray())
+        {
+            var part = new ByteArrayContent(Encoding.UTF8.GetBytes(a?["text"]?.GetValue<string>() ?? ""));
+            part.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+            form.Add(part, $"files[{i++}]", a?["name"]?.GetValue<string>() ?? "log.txt");
+        }
+        try
+        {
+            using var resp = await http.PostAsync(BuildInfo.ReportWebhook.Trim(), form);
+            var code = (int)resp.StatusCode;
+            if (!resp.IsSuccessStatusCode) AppLog.W(TAG, $"report webhook answered HTTP {code}");
+            // 429: Discord is rate-limiting, try again later. Other refusals won't improve by retrying.
+            return resp.IsSuccessStatusCode || (code >= 400 && code < 500 && code != 429);
+        }
+        catch (Exception e) { AppLog.W(TAG, "couldn't send report: " + e.Message); return false; }
+    }
+
+    /// Sends the current log to the support channel now, at the user's request from Settings (not a failure).
+    /// Bypasses the daily limit, since the user asked for it.
+    public static async Task<bool> SendLog()
+    {
+        if (!Enabled) return false;
+        try
+        {
+            var report = BuildReport(new List<Finding> { new("log-export", "Log sent from the app", "manual", "Sent by hand from Settings.") });
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+            return await Post(http, report);
+        }
+        catch (Exception e) { AppLog.W(TAG, "manual log send failed: " + e.Message); return false; }
     }
 
     private static async Task SendQueued()
@@ -145,26 +187,7 @@ public static class CrashReporter
             JsonObject? report;
             try { report = JsonNode.Parse(await File.ReadAllTextAsync(f.FullName)) as JsonObject; } catch { report = null; }
             if (report == null) { try { f.Delete(); } catch { } continue; }
-            using var form = new MultipartFormDataContent();
-            form.Add(new StringContent(new JsonObject { ["username"] = "Stream Arc TV", ["content"] = report["content"]?.GetValue<string>() ?? "" }.ToJsonString(), Encoding.UTF8, "application/json"), "payload_json");
-            var i = 0;
-            foreach (var a in report["files"] as JsonArray ?? new JsonArray())
-            {
-                var part = new ByteArrayContent(Encoding.UTF8.GetBytes(a?["text"]?.GetValue<string>() ?? ""));
-                part.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
-                form.Add(part, $"files[{i++}]", a?["name"]?.GetValue<string>() ?? "log.txt");
-            }
-            bool ok;
-            try
-            {
-                using var resp = await http.PostAsync(BuildInfo.ReportWebhook.Trim(), form);
-                var code = (int)resp.StatusCode;
-                if (!resp.IsSuccessStatusCode) AppLog.W(TAG, $"report webhook answered HTTP {code}");
-                // 429: Discord is rate-limiting, try again next start. Other refusals won't improve by retrying.
-                ok = resp.IsSuccessStatusCode || (code >= 400 && code < 500 && code != 429);
-            }
-            catch (Exception e) { AppLog.W(TAG, "couldn't send report: " + e.Message); ok = false; }
-            if (!ok) break;
+            if (!await Post(http, report)) break;
             try { f.Delete(); } catch { }
             sent++;
             try { File.WriteAllText(CountFile, $"{today} {sent}"); } catch { }

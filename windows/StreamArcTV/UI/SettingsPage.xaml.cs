@@ -188,16 +188,24 @@ public partial class SettingsPage : AppPage
         Application.Current.Shutdown();
     }
 
-    private void ExportLogs()
+    private async void ExportLogs()
     {
-        var r = Dialogs.Alert("Export logs",
-            "The app keeps a log of playback, downloads and errors (no passwords). Save it as a text file, or copy it to the clipboard.",
-            "Save…", "Clear", "Copy");
-        switch (r)
+        var choice = Dialogs.Items("Export logs", new[] { "Send to support (keeps a copy too)", "Save…", "Copy", "Clear" });
+        switch (choice)
         {
-            case DialogResultKind.Positive: if (App.Window != null) AppLog.Share(App.Window); break;
-            case DialogResultKind.Neutral: AppLog.Copy(); break;
-            case DialogResultKind.Negative: AppLog.Clear(); Dialogs.Toast("Log cleared."); break;
+            case 0:
+                var path = AppLog.SaveCopy();
+                Dialogs.Toast("Sending the log to support…");
+                var ok = await CrashReporter.SendLog();
+                var msg = ok && path != null ? $"Log sent to support and saved to:\n{path}"
+                    : ok ? "Log sent to support."
+                    : path != null ? $"Couldn't send the log to support (check the internet). It was saved to:\n{path}"
+                    : "Couldn't send or save the log.";
+                Dialogs.Alert("Export logs", msg);
+                break;
+            case 1: if (App.Window != null) AppLog.Share(App.Window); break;
+            case 2: AppLog.Copy(); break;
+            case 3: AppLog.Clear(); Dialogs.Toast("Log cleared."); break;
         }
     }
 
