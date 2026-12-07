@@ -584,6 +584,7 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 AppLog.i(TAG, "playWhenReady=$playWhenReady reason=$reason (1 user, 2 focus loss, 3 becoming noisy, 4 remote, 5 end of item, 6 suppressed)")
+                SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > 30_000L) { lastHealthAt = t; logHealth() } }
                 if (!playWhenReady && pausedSince == 0L) pausedSince = SystemClock.elapsedRealtime()
                 updateStatus()
             }
@@ -689,19 +690,12 @@ class PlayerActivity : AppCompatActivity() {
             val threads = status.firstOrNull { it.startsWith("Threads:") }?.substringAfter(':')?.trim() ?: "?"
             val fds = try { java.io.File("/proc/self/fd").list()?.size?.toString() ?: "?" } catch (_: Exception) { "?" }
             val ts = timeshift?.let { "${(it.writtenBytes() - it.baseBytes()) shr 20} MB stored" } ?: "none"
-            // Hottest sensor the box exposes (millidegrees on most), plus Android's own throttling verdict: an
-            // overheating box resets itself, and that looks exactly like a crash.
-            val temp = try {
-                java.io.File("/sys/class/thermal").listFiles()?.mapNotNull { z ->
-                    try { java.io.File(z, "temp").takeIf { it.canRead() }?.readText()?.trim()?.toLongOrNull() } catch (_: Exception) { null }
-                }?.maxOrNull()?.let { t -> "${if (t > 1000) t / 1000 else t}°C" } ?: "?"
-            } catch (_: Exception) { "?" }
-            val thermal = if (android.os.Build.VERSION.SDK_INT >= 29)
-                (getSystemService(POWER_SERVICE) as android.os.PowerManager).currentThermalStatus.toString() else "?"
+            val temp = com.streamarc.tv.util.Diagnostics.temperature()
+            val thermal = com.streamarc.tv.util.Diagnostics.thermalStatus(this)
             AppLog.i("Health", "heap ${(rt.totalMemory() - rt.freeMemory()) shr 20}/${rt.maxMemory() shr 20} MB, " +
                 "native ${android.os.Debug.getNativeHeapAllocatedSize() shr 20} MB, pss ${dm.totalPss shr 10} MB, " +
                 "system free ${mi.availMem shr 20} MB${if (mi.lowMemory) " (LOW)" else ""}, storage free ${TimeshiftServer.freeSpaceBytes(this) shr 20} MB, " +
-                "timeshift $ts, threads $threads, open files $fds, temp $temp (thermal status $thermal)")
+                "timeshift $ts, threads $threads, open files $fds, temp $temp (thermal $thermal), up ${SystemClock.elapsedRealtime() / 60_000} min")
         } catch (_: Throwable) {}
     }
 
@@ -769,6 +763,7 @@ class PlayerActivity : AppCompatActivity() {
             .coerceIn(ts.baseBytes(), (ts.writtenBytes() - (rate * 1500).toLong()).coerceAtLeast(ts.baseBytes()))
         if (target == posBytes) return
         val wasPlaying = p.playWhenReady
+        AppLog.i(TAG, "skip ${if (deltaMs > 0) "+" else ""}${deltaMs / 1000}s in the rewind buffer")
         itemFromBytes = target
         p.setMediaItem(MediaItem.fromUri(ts.urlFrom(target)))
         p.prepare()
@@ -1091,7 +1086,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun updateStatus() {
         val p = player ?: return
         refreshNowPlaying()
-        SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > 300_000L) { lastHealthAt = t; logHealth() } }
+        SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > HEALTH_EVERY_MS) { lastHealthAt = t; logHealth() } }
         if (!isLive) saveProgress()
         watchdog(p)
         if (p.playbackState == Player.STATE_BUFFERING && pendingRetry == null) {
@@ -1165,6 +1160,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val SEEK_STEP_MS = 10_000L
         /** How long after the last skip press the rewind buffer jumps (presses before that are added together). */
         private const val SEEK_SETTLE_MS = 1_200L
+        /** How often the player writes its Health line (memory, storage, temperature) while a screen is open. */
+        private const val HEALTH_EVERY_MS = 120_000L
         private const val NEXT_COUNTDOWN_S = 10
         private const val MAX_AUTO_PLAYS = 3
         /** BlueStacks, Genymotion, the Android emulator: x86 builds or telltale fingerprints. */
