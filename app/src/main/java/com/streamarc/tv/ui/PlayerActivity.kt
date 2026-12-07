@@ -182,8 +182,12 @@ class PlayerActivity : AppCompatActivity() {
         b.btnNextCancel.setOnClickListener { hideNext() }
     }
 
+    /** True between onStart and onStop: a player is only ever started while this screen is showing. */
+    private var onScreen = false
+
     override fun onStart() {
         super.onStart()
+        onScreen = true
         hideSystemUi()
         TransferService.playbackActive = true
         nudges = 0
@@ -209,6 +213,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        cancelRetry()
+        releasePlayer()
         try {
             castListener?.let { castContext?.sessionManager?.removeSessionManagerListener(it, com.google.android.gms.cast.framework.CastSession::class.java) }
             // Nothing in the app controls a cast once this screen is gone, so end it.
@@ -288,6 +294,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        onScreen = false
         TransferService.playbackActive = false
         saveProgress(force = true)
         handler.removeCallbacks(ticker)
@@ -403,6 +410,11 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun initPlayer() {
         if (player != null) return
+        if (!onScreen) {
+            // A delayed reconnect or a cast ending must never start playback behind the user's back.
+            AppLog.w(TAG, "not starting a player: the screen is not showing")
+            return
+        }
         b.txtError.visibility = View.GONE
         b.btnRetry.visibility = View.GONE
         pausedTotalMs = 0L
@@ -461,8 +473,10 @@ class PlayerActivity : AppCompatActivity() {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(level.minBufferMs, level.maxBufferMs, level.playbackMs, level.rebufferMs)
             .setTargetBufferBytes(level.bytes.coerceAtMost(heapCap))
-            // Time thresholds decide when playback starts; the byte figure is only a memory ceiling.
-            .setPrioritizeTimeOverSizeThresholds(true)
+            // The byte figure is a hard memory ceiling. (With time "prioritised", ExoPlayer ignored it until the minimum
+            // buffer time was reached: 3 minutes for movies, which on a 224 MB box ran the app out of memory, and when
+            // reading back from the rewind buffer it can fill that much in seconds.) Playback still starts after 1 s.
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         val p = ExoPlayer.Builder(this, renderers)
@@ -529,6 +543,10 @@ class PlayerActivity : AppCompatActivity() {
 
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                if (player !== p) {
+                    AppLog.w(TAG, "ignored ${error.errorCodeName} from a player already released")
+                    return
+                }
                 AppLog.e(TAG, "player error ${error.errorCodeName}", error)
                 handleError(error)
             }
@@ -607,7 +625,7 @@ class PlayerActivity : AppCompatActivity() {
         if (p.playbackState != Player.STATE_BUFFERING) return
         val waited = SystemClock.elapsedRealtime() - bufferingSince
         val buffered = p.totalBufferedDuration
-        if (buffered < 4_000 || waited < 8_000) return
+        if (buffered < 4_000 || waited < 8_000 || nudges >= 4) return
         AppLog.w(TAG, "watchdog stage=$nudges buffered=${buffered}ms waited=${waited}ms firstFrame=$firstFrame playWhenReady=${p.playWhenReady} decoder=$decoderName")
         if (!p.playWhenReady) p.playWhenReady = true
         when (nudges) {
@@ -677,10 +695,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun releasePlayer() {
-        player?.let { AppLog.i(TAG, "release pos=${it.currentPosition} state=${stateName(it.playbackState)}") }
-        player?.release()
+        val old = player
+        old?.let { AppLog.i(TAG, "release pos=${it.currentPosition} state=${stateName(it.playbackState)}") }
+        // Let go of it first: a release that takes too long reports a "timeout" error from inside release(), and that
+        // error used to schedule a reconnect, which started a new player (and a new rewind buffer that kept
+        // downloading) after the screen had been left. Events from a player we no longer own are ignored.
         player = null
         pv.player = null
+        old?.release()
         timeshift?.close()
         timeshift = null
         // Sever every connection to the provider now, not when the pool feels like it.
