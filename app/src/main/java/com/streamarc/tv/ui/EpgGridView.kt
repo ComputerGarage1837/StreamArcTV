@@ -49,8 +49,17 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         set(value) { field = value; invalidate() }
 
     private var channels: List<Stream> = emptyList()
-    private val epg = HashMap<String, List<EpgProgramme>?>()   // null = requested, not loaded yet
-    private val logos = HashMap<String, Bitmap?>()
+    // Both are capped, least recently used first out: scrolling through a few thousand channels used to keep every
+    // programme list and every logo bitmap for as long as the guide stayed open (it stays open behind the player).
+    private val epg = object : LinkedHashMap<String, List<EpgProgramme>?>(256, 0.75f, true) {   // null = requested, not loaded yet
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<EpgProgramme>?>?) = size > MAX_EPG_ROWS
+    }
+    private val logos = object : LinkedHashMap<String, Bitmap?>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap?>?) = size > MAX_LOGOS
+    }
+
+    /** Drops the logo bitmaps (they reload on demand); called when the guide goes behind the player. */
+    fun trimMemory() { logos.clear() }
 
     private val d = resources.displayMetrics.density
     private var channelColW = 170 * d
@@ -475,4 +484,9 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event) || super.onTouchEvent(event)
+
+    private companion object {
+        const val MAX_EPG_ROWS = 400
+        const val MAX_LOGOS = 150
+    }
 }

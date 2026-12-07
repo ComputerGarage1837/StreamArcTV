@@ -48,6 +48,18 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     /** Plays from just behind the newest data. */
     fun urlLive() = "http://127.0.0.1:${socket.localPort}/live.ts?from=live"
 
+    /**
+     * How much of the storage this channel may use: the 60-minute window of a high-bitrate channel can be many
+     * gigabytes, so it is held to 60% of what is free beyond the 1 GB kept back for the system, and shrinks the window
+     * instead of filling the box's storage (a full /data partition can make the whole unit unstable).
+     */
+    private val maxTotal: Long = run {
+        val usable = (freeBytes() - MIN_FREE_BYTES).coerceAtLeast(0L)
+        minOf(MAX_TOTAL_BYTES, (usable * 6 / 10).coerceAtLeast(256L * 1024 * 1024)).also {
+            AppLog.i(TAG, "storage budget ${it shr 20} MB (free ${freeBytes() shr 20} MB, window ${windowMs / 60_000} min)")
+        }
+    }
+
     private val lock = Object()
     private val chunks = ArrayList<Chunk>()          // oldest first
     private var written = 0L                          // absolute end of the data
@@ -158,7 +170,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 val next = chunks[1]
                 val stale = next.createdAt < now - windowMs
                 val total = written - base
-                val low = freeBytes() < MIN_FREE_BYTES || total > MAX_TOTAL_BYTES
+                val low = freeBytes() < MIN_FREE_BYTES || total > maxTotal
                 if (!stale && !low) break
                 chunks.removeAt(0)
                 oldest.file.delete()
