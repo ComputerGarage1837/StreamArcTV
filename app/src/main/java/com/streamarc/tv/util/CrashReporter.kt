@@ -14,13 +14,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.UUID
 
 /**
- * Sends a report to Sentry after the app's previous run ended badly: a crash, the app being killed or stopping
+ * Sends a report to a Discord channel (through a webhook) after the app's previous run ended badly: a crash, the app being killed or stopping
  * responding, or the app (or the whole box) stopping while something was playing. Nothing can be sent at the moment
  * of failure, so the evidence is kept and sent on the next start, with the end of the log and the account the box is
- * signed in with. Quiet: no prompts, nothing shown. Off when the build has no Sentry DSN.
+ * signed in with. Quiet: no prompts, nothing shown. Off when the build has no webhook address.
  */
 object CrashReporter {
     private const val TAG = "Report"
@@ -30,7 +29,7 @@ object CrashReporter {
     private const val MAX_PER_DAY = 6
     private const val MAX_QUEUED = 5
 
-    private val enabled get() = BuildConfig.SENTRY_DSN.isNotBlank()
+    private val enabled get() = BuildConfig.REPORT_WEBHOOK.isNotBlank()
 
     private fun sp(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -149,7 +148,7 @@ object CrashReporter {
         return out.toString("UTF-8")
     }
 
-    // ---- Envelope ------------------------------------------------------------------------------
+    // ---- Report ------------------------------------------------------------------------------
 
     private fun reportDir(context: Context) = File(context.filesDir, "reports").apply { mkdirs() }
 
@@ -157,81 +156,55 @@ object CrashReporter {
         val prefs = Prefs(context)
         val live = prefs.account(Service.LIVE)
         val vod = prefs.account(Service.VOD)
-        val main = found.first()
-        val eventId = UUID.randomUUID().toString().replace("-", "")
-        val tags = JSONObject()
-            .put("app", "android")
-            .put("reason", main.kind)
-            .put("box", "${Build.MANUFACTURER} ${Build.MODEL}")
-            .put("android", Build.VERSION.RELEASE)
-            .put("live_user", live?.username ?: "-").put("live_pass", live?.password ?: "-")
-            .put("vod_user", vod?.username ?: "-").put("vod_pass", vod?.password ?: "-")
-        val who = live?.username ?: vod?.username ?: "unknown"
-        val event = JSONObject()
-            .put("event_id", eventId)
-            .put("timestamp", System.currentTimeMillis() / 1000.0)
-            .put("platform", "java")
-            .put("level", if (main.kind == "stopped-while-playing" || main.kind == "box-restarted-while-playing") "error" else "fatal")
-            .put("logger", "streamarc")
-            .put("release", "streamarctv-android@${BuildConfig.VERSION_NAME}")
-            .put("environment", "production")
-            .put("message", JSONObject().put("formatted", found.joinToString(" + ") { it.summary } + " ($who)"))
-            .put("fingerprint", JSONArray().put(main.kind).put(main.where))
-            .put("tags", tags)
-            .put("user", JSONObject().put("id", who).put("username", who))
-            .put("contexts", JSONObject()
-                .put("device", JSONObject().put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
-                    .put("memory_size", Runtime.getRuntime().maxMemory()))
-                .put("os", JSONObject().put("name", "Android").put("version", Build.VERSION.RELEASE)))
-            .put("extra", JSONObject().apply {
-                found.forEachIndexed { i, f -> put("finding_${i + 1}_${f.kind}", f.details.take(16_000)) }
-                put("live_account", "${live?.username ?: "-"} / ${live?.password ?: "-"}")
-                put("vod_account", "${vod?.username ?: "-"} / ${vod?.password ?: "-"}")
-            })
-
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+        val head = buildString {
+            append("**").append(found.joinToString(" + ") { it.summary }).append("**\n")
+            append("Live: `${live?.username ?: "-"}` / `${live?.password ?: "-"}`   VOD: `${vod?.username ?: "-"}` / `${vod?.password ?: "-"}`\n")
+            append("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · app ${BuildConfig.VERSION_NAME} · $stamp\n")
+        }
+        // The details that fit in one Discord message (2000 characters); the full text goes in the attached files.
+        val details = found.joinToString("\n") { "- ${it.kind}: ${it.details.lineSequence().take(6).joinToString(" | ")}" }
+        val content = (head + details).take(1990)
+        val full = buildString {
+            append(head).append("\n")
+            found.forEach { append("==== ").append(it.kind).append(" ====\n").append(it.details).append("\n\n") }
+        }
         val log = AppLog.text().let { if (it.length > LOG_TAIL_BYTES) it.takeLast(LOG_TAIL_BYTES) else it }
-        val items = ArrayList<Triple<JSONObject, ByteArray, Unit>>()
-        val eventBytes = event.toString().toByteArray()
-        items.add(Triple(JSONObject().put("type", "event").put("length", eventBytes.size).put("content_type", "application/json"), eventBytes, Unit))
-        val logBytes = log.toByteArray()
-        items.add(Triple(JSONObject().put("type", "attachment").put("length", logBytes.size)
-            .put("filename", "streamarc-log.txt").put("content_type", "text/plain"), logBytes, Unit))
-        found.mapNotNull { it.trace }.firstOrNull()?.let { t ->
-            val b = t.toByteArray()
-            items.add(Triple(JSONObject().put("type", "attachment").put("length", b.size)
-                .put("filename", "system-trace.txt").put("content_type", "text/plain"), b, Unit))
-        }
-        val out = ByteArrayOutputStream()
-        out.write(JSONObject().put("event_id", eventId).put("dsn", BuildConfig.SENTRY_DSN).toString().toByteArray())
-        out.write('\n'.code)
-        for ((header, body, _) in items) {
-            out.write(header.toString().toByteArray()); out.write('\n'.code)
-            out.write(body); out.write('\n'.code)
-        }
+        val who = (live?.username ?: vod?.username ?: "unknown").replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val report = JSONObject()
+            .put("content", content)
+            .put("files", JSONArray()
+                .put(JSONObject().put("name", "streamarc-$who-log.txt").put("text", full + "\n==== log ====\n" + log))
+                .apply { found.mapNotNull { it.trace }.firstOrNull()?.let { put(JSONObject().put("name", "streamarc-$who-system-trace.txt").put("text", it)) } })
         val dir = reportDir(context)
-        File(dir, "$eventId.envelope").writeBytes(out.toByteArray())
+        File(dir, "${System.currentTimeMillis()}.json").writeText(report.toString())
         // Never let unsent reports pile up on the box.
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(MAX_QUEUED)?.forEach { it.delete() }
     }
 
     private fun sendQueued(context: Context) {
         if (!enabled) return
-        val files = reportDir(context).listFiles()?.sortedBy { it.lastModified() } ?: return
+        val files = reportDir(context).listFiles()?.filter { it.name.endsWith(".json") }?.sortedBy { it.lastModified() } ?: return
         if (files.isEmpty()) return
-        val dsn = parseDsn(BuildConfig.SENTRY_DSN) ?: run { AppLog.w(TAG, "bad Sentry DSN"); return }
         val s = sp(context)
         val today = System.currentTimeMillis() / 86_400_000L
         var sentToday = if (s.getLong("sent_day", -1L) == today) s.getInt("sent_count", 0) else 0
         for (f in files) {
             if (sentToday >= MAX_PER_DAY) { AppLog.i(TAG, "daily report limit reached; ${files.size} waiting"); break }
-            val req = Request.Builder().url(dsn.first)
-                .header("X-Sentry-Auth", "Sentry sentry_version=7, sentry_client=streamarc-android/${BuildConfig.VERSION_NAME}, sentry_key=${dsn.second}")
-                .post(f.readBytes().toRequestBody("application/x-sentry-envelope".toMediaType()))
-                .build()
+            val report = try { JSONObject(f.readText()) } catch (_: Exception) { f.delete(); continue }
+            val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                .addFormDataPart("payload_json", JSONObject().put("username", "Stream Arc TV").put("content", report.optString("content")).toString())
+            val attached = report.optJSONArray("files") ?: JSONArray()
+            for (i in 0 until attached.length()) {
+                val a = attached.getJSONObject(i)
+                body.addFormDataPart("files[$i]", a.getString("name"), a.getString("text").toByteArray().toRequestBody("text/plain".toMediaType()))
+            }
+            val req = Request.Builder().url(BuildConfig.REPORT_WEBHOOK.trim()).post(body.build()).build()
             val ok = try {
                 com.streamarc.tv.data.XtreamApi.client.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) AppLog.w(TAG, "Sentry answered HTTP ${r.code}")
-                    r.isSuccessful || r.code in 400..499   // a rejected report won't get better by retrying
+                    if (!r.isSuccessful) AppLog.w(TAG, "report webhook answered HTTP ${r.code}")
+                    // 429: Discord is rate-limiting, try again next start. Other refusals won't improve by retrying.
+                    r.isSuccessful || (r.code in 400..499 && r.code != 429)
                 }
             } catch (e: Exception) { AppLog.w(TAG, "couldn't send report: ${e.message}"); false }
             if (!ok) break
@@ -240,13 +213,5 @@ object CrashReporter {
             s.edit().putLong("sent_day", today).putInt("sent_count", sentToday).apply()
             AppLog.i(TAG, "report sent")
         }
-    }
-
-    /** "https://KEY@HOST/PROJECT" -> (envelope endpoint, KEY). */
-    private fun parseDsn(dsn: String): Pair<String, String>? {
-        val m = Regex("^(https?)://([^@:/]+)(?::[^@]*)?@([^/]+)/(?:(.*)/)?(\\d+)$").find(dsn.trim()) ?: return null
-        val (scheme, key, host, path, project) = m.destructured
-        val prefix = if (path.isBlank()) "" else "/$path"
-        return "$scheme://$host$prefix/api/$project/envelope/" to key
     }
 }
