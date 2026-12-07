@@ -33,7 +33,13 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
 
     private class Chunk(val start: Long, val file: File, val createdAt: Long)
 
-    private val dir = File(context.cacheDir, DIR).apply { mkdirs() }
+    /**
+     * This channel's own folder. Each relay used to share one folder, and closing the previous channel deleted
+     * everything in it from a background thread while the next channel was already writing there: the new
+     * channel's first chunks could vanish under it (playback errors), and the space of a deleted file that was
+     * still open stayed in use until it was closed.
+     */
+    private val dir = File(File(context.cacheDir, DIR), "s${System.nanoTime()}").apply { mkdirs(); active.add(name) }
     private val socket = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     /**
      * Plays from just behind the newest data. At the moment the channel is opened that is the
@@ -78,11 +84,8 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     private var lastResetAt = 0L
     private var reconnecting = false
 
-    private val client = com.streamarc.tv.util.Tls.withExtraRoots(OkHttpClient.Builder())
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true).followSslRedirects(true)
-        .build()
+    /** Own connection pool (so closing this channel cuts only its connection), sharing the threads of [baseClient]. */
+    private val client = baseClient.newBuilder().connectionPool(okhttp3.ConnectionPool(1, 10, TimeUnit.SECONDS)).build()
 
     init {
         Thread(::downloadLoop, "timeshift-download").apply { isDaemon = true }.start()
@@ -277,13 +280,22 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     /** Byte offset a little behind the newest data, so playback from there has something to read. */
     private fun liveOffset(): Long = synchronized(lock) { (written - LIVE_HEADROOM).coerceAtLeast(base) }
 
+    /**
+     * Stops the download and the server and deletes this channel's files. Returns at once: cancelling the upstream
+     * call and closing its (TLS) connection can block while that connection is mid-handshake, which on the main
+     * thread froze the app ("not responding") when a channel failed to start, so that work runs on its own thread.
+     */
     fun close() {
         closed = true
-        try { call?.cancel() } catch (_: Exception) {}
-        try { client.connectionPool.evictAll() } catch (_: Exception) {}
-        try { socket.close() } catch (_: IOException) {}
         synchronized(lock) { lock.notifyAll() }
-        Thread({ cleanup(dir) }, "timeshift-clean").start()
+        Thread({
+            try { call?.cancel() } catch (_: Exception) {}
+            try { client.connectionPool.evictAll() } catch (_: Exception) {}
+            try { socket.close() } catch (_: IOException) {}
+            synchronized(lock) { lock.notifyAll() }
+            dir.deleteRecursively()
+            active.remove(dir.name)
+        }, "timeshift-close").start()
     }
 
     companion object {
@@ -296,11 +308,20 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val RESET_MIN_INTERVAL_MS = 10_000L
         private const val LIVE_HEADROOM = 512L * 1024
 
-        /** Removes leftovers from a previous run (crash, task kill). */
-        fun cleanup(context: Context) = cleanup(File(context.cacheDir, DIR))
+        /** Folders of relays that are open in this process; [cleanup] leaves them alone. */
+        private val active: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-        private fun cleanup(dir: File) {
-            dir.listFiles()?.forEach { it.delete() }
+        private val baseClient by lazy {
+            com.streamarc.tv.util.Tls.withExtraRoots(OkHttpClient.Builder())
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true).followSslRedirects(true)
+                .build()
+        }
+
+        /** Removes leftovers from a previous run (crash, task kill, power loss), including old-style loose chunks. */
+        fun cleanup(context: Context) {
+            File(context.cacheDir, DIR).listFiles()?.forEach { if (it.name !in active) it.deleteRecursively() }
         }
 
         fun freeSpaceBytes(context: Context): Long =

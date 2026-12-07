@@ -584,6 +584,7 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 AppLog.i(TAG, "playWhenReady=$playWhenReady reason=$reason (1 user, 2 focus loss, 3 becoming noisy, 4 remote, 5 end of item, 6 suppressed)")
+                SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > 30_000L) { lastHealthAt = t; logHealth() } }
                 if (!playWhenReady && pausedSince == 0L) pausedSince = SystemClock.elapsedRealtime()
                 updateStatus()
             }
@@ -689,10 +690,12 @@ class PlayerActivity : AppCompatActivity() {
             val threads = status.firstOrNull { it.startsWith("Threads:") }?.substringAfter(':')?.trim() ?: "?"
             val fds = try { java.io.File("/proc/self/fd").list()?.size?.toString() ?: "?" } catch (_: Exception) { "?" }
             val ts = timeshift?.let { "${(it.writtenBytes() - it.baseBytes()) shr 20} MB stored" } ?: "none"
+            val temp = com.streamarc.tv.util.Diagnostics.temperature()
+            val thermal = com.streamarc.tv.util.Diagnostics.thermalStatus(this)
             AppLog.i("Health", "heap ${(rt.totalMemory() - rt.freeMemory()) shr 20}/${rt.maxMemory() shr 20} MB, " +
                 "native ${android.os.Debug.getNativeHeapAllocatedSize() shr 20} MB, pss ${dm.totalPss shr 10} MB, " +
                 "system free ${mi.availMem shr 20} MB${if (mi.lowMemory) " (LOW)" else ""}, storage free ${TimeshiftServer.freeSpaceBytes(this) shr 20} MB, " +
-                "timeshift $ts, threads $threads, open files $fds")
+                "timeshift $ts, threads $threads, open files $fds, temp $temp (thermal $thermal), up ${SystemClock.elapsedRealtime() / 60_000} min")
         } catch (_: Throwable) {}
     }
 
@@ -702,6 +705,7 @@ class PlayerActivity : AppCompatActivity() {
         // Let go of it first: a release that takes too long reports a "timeout" error from inside release(), and that
         // error used to schedule a reconnect, which started a new player (and a new rewind buffer that kept
         // downloading) after the screen had been left. Events from a player we no longer own are ignored.
+        cancelPendingSeek()
         player = null
         pv.player = null
         old?.release()
@@ -719,17 +723,13 @@ class PlayerActivity : AppCompatActivity() {
         val ts = timeshift
         when {
             ts != null -> {
-                val rate = ts.rateBytesPerMs()
-                if (rate <= 0.0) return
-                val posBytes = itemFromBytes + (p.currentPosition * rate).toLong()
-                val target = (posBytes + (deltaMs * rate).toLong())
-                    .coerceIn(ts.baseBytes(), (ts.writtenBytes() - (rate * 1500).toLong()).coerceAtLeast(ts.baseBytes()))
-                if (target == posBytes) return
-                val wasPlaying = p.playWhenReady
-                itemFromBytes = target
-                p.setMediaItem(MediaItem.fromUri(ts.urlFrom(target)))
-                p.prepare()
-                p.playWhenReady = wasPlaying
+                if (ts.rateBytesPerMs() <= 0.0) return
+                // Every jump in the rewind buffer reopens the stream and resets the decoder. Pressing skip once a second
+                // through the adverts did that hundreds of times an evening, which some boxes' video drivers don't
+                // survive, so presses made in quick succession are added up and applied as one jump once they stop.
+                seekPendingMs += deltaMs
+                handler.removeCallbacks(applySeek)
+                handler.postDelayed(applySeek, SEEK_SETTLE_MS)
             }
             p.isCurrentMediaItemSeekable -> {
                 val duration = p.duration
@@ -743,7 +743,36 @@ class PlayerActivity : AppCompatActivity() {
         updateStatus()
     }
 
+    private var seekPendingMs = 0L
+    private val applySeek = Runnable { applyPendingSeek() }
+
+    private fun cancelPendingSeek() {
+        handler.removeCallbacks(applySeek)
+        seekPendingMs = 0L
+    }
+
+    private fun applyPendingSeek() {
+        val deltaMs = seekPendingMs
+        seekPendingMs = 0L
+        val p = player ?: return
+        val ts = timeshift ?: return
+        val rate = ts.rateBytesPerMs()
+        if (rate <= 0.0 || deltaMs == 0L) return
+        val posBytes = itemFromBytes + (p.currentPosition * rate).toLong()
+        val target = (posBytes + (deltaMs * rate).toLong())
+            .coerceIn(ts.baseBytes(), (ts.writtenBytes() - (rate * 1500).toLong()).coerceAtLeast(ts.baseBytes()))
+        if (target == posBytes) return
+        val wasPlaying = p.playWhenReady
+        AppLog.i(TAG, "skip ${if (deltaMs > 0) "+" else ""}${deltaMs / 1000}s in the rewind buffer")
+        itemFromBytes = target
+        p.setMediaItem(MediaItem.fromUri(ts.urlFrom(target)))
+        p.prepare()
+        p.playWhenReady = wasPlaying
+        updateStatus()
+    }
+
     private fun goLive() {
+        cancelPendingSeek()
         val p = player ?: return
         pausedTotalMs = 0L; pausedSince = 0L; liveBaselineMs = C.TIME_UNSET
         val ts = timeshift
@@ -1057,7 +1086,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun updateStatus() {
         val p = player ?: return
         refreshNowPlaying()
-        SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > 300_000L) { lastHealthAt = t; logHealth() } }
+        SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > HEALTH_EVERY_MS) { lastHealthAt = t; logHealth() } }
         if (!isLive) saveProgress()
         watchdog(p)
         if (p.playbackState == Player.STATE_BUFFERING && pendingRetry == null) {
@@ -1095,8 +1124,8 @@ class PlayerActivity : AppCompatActivity() {
             }
             val rate = ts.rateBytesPerMs()
             if (rate <= 0.0) return pausedEstimate
-            val posBytes = itemFromBytes + (p.currentPosition * rate).toLong()
-            return ((ts.writtenBytes() - posBytes) / rate).toLong().coerceAtLeast(0L)
+            val posBytes = itemFromBytes + ((p.currentPosition + seekPendingMs) * rate).toLong()
+            return ((ts.writtenBytes() - posBytes) / rate).toLong().coerceIn(0L, ((ts.writtenBytes() - ts.baseBytes()) / rate).toLong())
         }
         if (p.isCurrentMediaItemLive && p.currentLiveOffset != C.TIME_UNSET) {
             val base = if (liveBaselineMs == C.TIME_UNSET) p.currentLiveOffset else liveBaselineMs
@@ -1129,6 +1158,10 @@ class PlayerActivity : AppCompatActivity() {
         private const val MAX_RETRIES = 4
         private const val BEHIND_THRESHOLD_MS = 2_000L
         private const val SEEK_STEP_MS = 10_000L
+        /** How long after the last skip press the rewind buffer jumps (presses before that are added together). */
+        private const val SEEK_SETTLE_MS = 1_200L
+        /** How often the player writes its Health line (memory, storage, temperature) while a screen is open. */
+        private const val HEALTH_EVERY_MS = 120_000L
         private const val NEXT_COUNTDOWN_S = 10
         private const val MAX_AUTO_PLAYS = 3
         /** BlueStacks, Genymotion, the Android emulator: x86 builds or telltale fingerprints. */

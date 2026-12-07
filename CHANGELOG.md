@@ -3,6 +3,15 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.92 — 2026-12-07
+
+### Fixed
+- Changing channels with the rewind buffer on could delete the new channel's recording as it started. Every channel shared one storage folder, and clearing the previous channel's recording in the background also removed the first pieces of the next one, which showed up as playback errors and reconnects right after a channel change. Each channel now records into its own folder and only that folder is cleared.
+- The app freezing ("not responding") when a channel failed to start with the rewind buffer on. Closing the failed channel's connection could wait on the provider while the screen was frozen; it now happens in the background.
+
+### Changed
+- Skipping forward or back in the rewind buffer. Each press used to reopen the stream and restart the video decoder, so skipping through adverts a press at a time did that hundreds of times an evening, which is hard on some boxes. Presses made in quick succession are now added up (the time on screen moves with each press) and the player jumps once, a moment after the last press.
+
 ## v1.0.91 — 2026-12-07
 
 ### Fixed

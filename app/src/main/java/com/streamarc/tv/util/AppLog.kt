@@ -85,8 +85,23 @@ object AppLog {
         flush()
         Log.e(tag, msg, t)
         val f = file ?: return
-        synchronized(lock) { try { f.appendText(line) } catch (_: Exception) {} }
+        synchronized(lock) { append(f, line, sync = true) }
     }
+
+    /**
+     * Appends to the log file. With [sync] the bytes are forced out to storage: a box that loses power or resets
+     * otherwise loses the last minutes of the log, which are exactly the ones that explain the reset.
+     */
+    private fun append(f: File, text: String, sync: Boolean) {
+        try {
+            java.io.FileOutputStream(f, true).use { out ->
+                out.write(text.toByteArray())
+                if (sync) try { out.fd.sync() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
+
+    @Volatile private var lastSyncAt = 0L
 
     // One writer thread with a bounded queue. Each line used to start a thread of its own; when storage was busy
     // (the rewind buffer writing a live channel) and the player logged many lines a second, those threads piled up.
@@ -107,7 +122,11 @@ object AppLog {
                             val old = File(f.parentFile, "streamarc.1.log")
                             old.delete(); f.renameTo(old)
                         }
-                        f.appendText(sb.toString())
+                        // Forced to storage at most every 10 s, so little is lost to a reset without wearing the flash.
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val sync = now - lastSyncAt > 10_000L
+                        if (sync) lastSyncAt = now
+                        append(f, sb.toString(), sync)
                     } catch (_: Exception) {}
                 }
             }
@@ -115,12 +134,12 @@ object AppLog {
     }
 
     /** Writes whatever is still queued, now, on the calling thread (before a crash, or before the log is read). */
-    fun flush() {
+    fun flush(sync: Boolean = false) {
         val f = file ?: return
         val pending = ArrayList<String>()
         queue.drainTo(pending)
-        if (pending.isEmpty()) return
-        synchronized(lock) { try { f.appendText(pending.joinToString("")) } catch (_: Exception) {} }
+        if (pending.isEmpty() && !sync) return
+        synchronized(lock) { append(f, pending.joinToString(""), sync) }
     }
 
     private fun write(level: String, tag: String, msg: String) {
