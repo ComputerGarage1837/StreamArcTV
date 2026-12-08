@@ -921,9 +921,13 @@ class PlayerActivity : AppCompatActivity() {
         guideStream = s
         b.txtNow.visibility = View.GONE
         cancelRetry()
+        // Swapping the player makes the controls lose focus, which then landed on the first button ("Audio &
+        // subtitles"): pressing OK again to keep changing channel opened the track picker instead.
+        val zapButton = currentFocus?.id?.takeIf { it == R.id.btnChannelUp || it == R.id.btnChannelDown }
         releasePlayer()
         initPlayer()
         pv.showController()   // brings up the title so the new channel is named
+        zapButton?.let { id -> pv.findViewById<View>(id)?.let { v -> v.post { v.requestFocus() } } }
         refreshNowPlaying(force = true)
     }
 
@@ -1157,6 +1161,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (!isLive) return
         val behindMs = behindLiveMs(p)
+        updateLiveBar(behindMs)
         val paused = !p.playWhenReady
         // With the rewind buffer, live playback sits up to the relay's headroom behind the newest byte.
         val liveSlackMs = if (timeshift != null) TimeshiftServer.LIVE_HEADROOM_MS else 0L
@@ -1167,6 +1172,25 @@ class PlayerActivity : AppCompatActivity() {
             else -> getString(R.string.live_now)
         }
         b.txtLiveStatus.isSelected = behindNow
+    }
+
+    /**
+     * On a live channel the player's own clock and progress bar are hidden: its position restarts at 0:00 with every
+     * skip and a live stream has no length, so they showed a meaningless time and "00:00". With the rewind buffer a
+     * bar of our own shows instead how much is stored (on the left, as time before live) and where playback is in it.
+     */
+    private fun updateLiveBar(behindMs: Long) {
+        val timeRow = pv.findViewById<View>(R.id.timeRow) ?: return
+        val liveRow = pv.findViewById<View>(R.id.liveRow) ?: return
+        timeRow.visibility = View.GONE
+        val ts = timeshift
+        val rate = ts?.rateBytesPerMs() ?: 0.0
+        if (ts == null || rate <= 0.0) { liveRow.visibility = View.GONE; return }
+        liveRow.visibility = View.VISIBLE
+        val storedMs = ((ts.writtenBytes() - ts.baseBytes()) / rate).toLong().coerceAtLeast(1L)
+        pv.findViewById<android.widget.TextView>(R.id.txtLiveBack).text = getString(R.string.live_bar_back_fmt, clock(storedMs))
+        pv.findViewById<android.widget.ProgressBar>(R.id.liveProgress).progress =
+            (1000 - behindMs.coerceIn(0L, storedMs) * 1000 / storedMs).toInt()
     }
 
     private fun behindLiveMs(p: ExoPlayer): Long {

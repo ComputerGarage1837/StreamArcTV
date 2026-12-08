@@ -8,6 +8,12 @@ version is shown to users inside the app when an update is available.
 ### Fixed
 - Live TV losing its rewind buffer and jumping back to live. Whenever the provider dropped and restarted a channel (on some channels every few minutes), the player was sent to the live point straight away, so anyone who was paused or watching behind live lost their place. The recorded minutes are now kept: playback carries on from where you were, passes the point where the provider restarted, and stays behind live until you choose to go live.
 - Stalls right after skipping forward to live or selecting "go live". The player was started only a second or three behind the newest video, with almost nothing in hand, and stopped to buffer again and again (three times in the first 20 seconds on a 1080p channel). It now starts about ten seconds behind the newest video, and pressing skip forward when you are already live no longer restarts the stream.
+- The highlighted button in the player (skip back, skip forward, CH +, CH −, Audio & subtitles) showing as a blank white pill, with its label invisible.
+- Changing channel with CH + or CH − in the player moved the highlight to "Audio & subtitles", so pressing OK again opened the track list instead of going to the next channel. The highlight now stays on the button you pressed.
+- The guide's "OK again for full screen" hint staying on screen after moving to a different channel, where OK starts that channel's preview instead.
+
+### Changed
+- Live channels show a rewind bar in place of the player's clock, which read "00:00" and restarted with every skip. The bar shows how much is stored (for example "−12:30") and where you are in it, up to LIVE on the right.
 
 ## v1.0.97 — 2026-12-08
 
