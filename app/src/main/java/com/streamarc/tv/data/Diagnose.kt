@@ -134,6 +134,33 @@ object Diagnose {
     }
 
     /** "NetworkException: … <- UnknownHostException: …" for the log. */
+    private val connectTarget = Regex("""([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/(\d{1,3}(?:\.\d{1,3}){3}):\d+""")
+
+    /**
+     * "server.example → 192.168.4.1" when a connection failed because the server's public name was answered with a
+     * private (home network) address. That is a router or DNS filter blocking the server (it answers with its own
+     * address), not the provider being down. Null for any other failure.
+     */
+    fun privateRedirect(e: Throwable): String? {
+        var t: Throwable? = e
+        var n = 0
+        while (t != null && n++ < 10) {
+            connectTarget.find(t.message ?: "")?.let { m ->
+                val ip = m.groupValues[2]
+                if (isPrivateIp(ip)) return "${m.groupValues[1]} → $ip"
+            }
+            t = if (t.cause === t) null else t.cause
+        }
+        return null
+    }
+
+    private fun isPrivateIp(ip: String): Boolean {
+        val o = ip.split('.').mapNotNull { it.toIntOrNull() }
+        if (o.size != 4) return false
+        return o[0] == 10 || o[0] == 127 || (o[0] == 192 && o[1] == 168) || (o[0] == 172 && o[1] in 16..31) ||
+            (o[0] == 169 && o[1] == 254) || o[0] == 0
+    }
+
     fun chain(e: Throwable): String {
         val parts = ArrayList<String>()
         var t: Throwable? = e

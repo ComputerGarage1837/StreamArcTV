@@ -82,6 +82,8 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     /** Bumped when the upstream connection was re-established after a drop (see [serve]). */
     /** Bumped when the upstream connection was re-established after a drop (see [serve]); the player watches it. */
     @Volatile var generation = 0; private set
+    /** Set when the home network is blocking the stream server ("host → private address"); see [Diagnose.privateRedirect]. */
+    @Volatile var blockedBy: String? = null; private set
     private var lastResetAt = 0L
     private var reconnecting = false
 
@@ -180,6 +182,16 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 attempt++
                 synchronized(lock) { reconnecting = true }
                 AppLog.w(TAG, "upstream dropped (attempt $attempt): ${e.message}")
+                val blocked = com.streamarc.tv.data.Diagnose.privateRedirect(e)
+                if (blocked != null && attempt >= 2) {
+                    // The network answers the stream server's name with a home-network address (a router or DNS filter
+                    // blocking it). Retrying for 90 seconds cannot help; say so now.
+                    blockedBy = blocked
+                    AppLog.e(TAG, "the home network is blocking the stream server ($blocked); giving up")
+                    failed = true
+                    synchronized(lock) { lock.notifyAll() }
+                    break
+                }
                 if (now - lastFailure > GIVE_UP_MS) {
                     AppLog.e(TAG, "upstream gone for ${(now - lastFailure) / 1000}s; giving up")
                     failed = true
@@ -241,6 +253,15 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                     if (line.startsWith("Range:", ignoreCase = true)) {
                         Regex("bytes=(\\d+)-").find(line)?.groupValues?.get(1)?.toLongOrNull()?.let { start += it; ranged = true }
                     }
+                }
+                if (failed) {
+                    // The upstream is gone for good. Handing each new connection the last half-second of video and then
+                    // cutting it made the player reconnect about 20 times a second (230 times in 11 s in one log, each
+                    // with a stack trace that pushed everything else out of the log). Refuse it instead: the player
+                    // then reports an error and the screen's own retry, with its back-off, takes over.
+                    sock.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .toByteArray(Charsets.ISO_8859_1))
+                    return
                 }
                 lastStart = start
                 val myGeneration = generation
