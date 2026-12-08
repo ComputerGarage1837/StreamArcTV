@@ -163,7 +163,10 @@ object XmltvParser {
 
     /** Loose key for name matching: lowercase, no punctuation/spaces, no HD/FHD/4K suffixes. */
     fun normalize(name: String): String =
-        name.lowercase().replace(Regex("\\b(uhd|fhd|hd|sd|4k)\\b"), "").replace(Regex("[^a-z0-9]"), "")
+        name.lowercase().replace(qualityWords, "").replace(nonAlnum, "")
+
+    private val qualityWords = Regex("\\b(uhd|fhd|hd|sd|4k)\\b")
+    private val nonAlnum = Regex("[^a-z0-9]")
 
     private fun time(value: String?): Long {
         if (value.isNullOrBlank()) return 0L
