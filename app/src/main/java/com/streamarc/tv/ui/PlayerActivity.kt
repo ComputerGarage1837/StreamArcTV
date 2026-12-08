@@ -213,14 +213,28 @@ class PlayerActivity : AppCompatActivity() {
     /** Asked before the stream is opened, so the player itself never waits on the answer. */
     private fun askResume(pos: Long) {
         resumeAsked = true
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(title.ifBlank { getString(R.string.resume_title) })
             .setMessage(getString(R.string.resume_msg_fmt, clock(pos)))
             .setPositiveButton(getString(R.string.resume_from_fmt, clock(pos))) { _, _ -> startPositionMs = pos; initPlayer() }
             .setNegativeButton(R.string.start_over) { _, _ -> startPositionMs = 0; initPlayer() }
             .setOnCancelListener { startPositionMs = pos; initPlayer() }
-            .show()
+            .create()
+        // Land the remote on "Resume" as soon as the prompt opens, so one press of OK carries on watching.
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.let { it.isFocusableInTouchMode = true; it.requestFocus() }
+        }
+        dialog.show()
     }
+
+    /** The Back press that hid the controls: its release must not close the player. */
+    private var backSwallowed = false
+
+    private fun lowRam(): Boolean = try {
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        am.isLowRamDevice || mi.totalMem <= 2_500L * 1024 * 1024
+    } catch (_: Exception) { false }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -408,6 +422,10 @@ class PlayerActivity : AppCompatActivity() {
                 if (event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) zapFocusId = null
             }
             when (event.keyCode) {
+                // Back with the controls on screen puts them away; a second press leaves the player.
+                KeyEvent.KEYCODE_BACK -> if (player != null && pv.isControllerFullyVisible && b.txtError.visibility != View.VISIBLE) {
+                    pv.hideController(); backSwallowed = true; return true
+                }
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-SEEK_STEP_MS); return true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(SEEK_STEP_MS); return true }
                 // With the controls hidden, left/right on the remote skip; with them shown they move focus.
@@ -420,6 +438,7 @@ class PlayerActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (!pv.isControllerFullyVisible) { seekBy(SEEK_STEP_MS); return true }
             }
         }
+        if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_BACK && backSwallowed) { backSwallowed = false; return true }
         return super.dispatchKeyEvent(event)
     }
 
@@ -487,12 +506,17 @@ class PlayerActivity : AppCompatActivity() {
         // Buffer sizes come from the user's choice; the byte cap keeps huge buffers inside
         // roughly half of the heap this device gives the app so we never run out of memory.
         // A quarter of the app's memory at most: half left no room for the catalogue and guide on 224 MB boxes.
-        val heapCap = (Runtime.getRuntime().maxMemory() / 4).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        var heapCap = (Runtime.getRuntime().maxMemory() / 4).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        // Boxes with 2 GB of RAM or less run close to the limit during a 4K film: keep the film's buffer a little smaller there.
+        if (!isLive && lowRam()) heapCap = heapCap.coerceAtMost(LOW_RAM_VOD_BYTES)
         val loadControl = DefaultLoadControl.Builder()
             // After a stall on a live channel, wait for a few seconds of video before carrying on: resuming with one
             // second in hand ran dry again at once, one stall turning into a string of them.
             .setBufferDurationsMs(level.minBufferMs, level.maxBufferMs, level.playbackMs, if (isLive) LIVE_REBUFFER_MS else level.rebufferMs)
             .setTargetBufferBytes(level.bytes.coerceAtMost(heapCap))
+            // Films and episodes keep the last few seconds already played, so a skip back replays at once
+            // instead of reopening the stream (which took up to 8 s). Kept short: it shares the byte ceiling above.
+            .setBackBuffer(if (isLive) 0 else VOD_BACK_BUFFER_MS, true)
             // The byte figure is a hard memory ceiling. (With time "prioritised", ExoPlayer ignored it until the minimum
             // buffer time was reached: 3 minutes for movies, which on a 224 MB box ran the app out of memory, and when
             // reading back from the rewind buffer it can fill that much in seconds.) Playback still starts after 1 s.
@@ -1342,6 +1366,9 @@ class PlayerActivity : AppCompatActivity() {
         private const val CUSHION_SPEED = 0.97f
         private const val BEHIND_THRESHOLD_MS = 2_000L
         private const val SEEK_STEP_MS = 10_000L
+        /** One skip back, plus a little, stays in memory behind the playhead for films and episodes. */
+        private const val VOD_BACK_BUFFER_MS = 12_000
+        private const val LOW_RAM_VOD_BYTES = 80 shl 20
         /** How long after the last skip press the rewind buffer jumps (presses before that are added together). */
         private const val SEEK_SETTLE_MS = 1_200L
         /** How often the player writes its Health line (memory, storage, temperature) while a screen is open. */

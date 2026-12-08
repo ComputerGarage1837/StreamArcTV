@@ -143,6 +143,7 @@ object Tmdb {
         val franchise = if (words.isEmpty() || (words.size == 1 && words[0].length < 5)) emptyList() else {
             others.filter { (_, n) -> n.split(' ').filter { it !in STOP }.joinToString(" ").startsWith(lead) }.map { it.first }
         }
-        return (matched + franchise).distinctBy { it.id }.take(max)
+        // The same film listed twice (a plain and a "4K" copy, say) is shown once.
+        return (matched + franchise).distinctBy { it.id }.distinctBy { norm(it.name.orEmpty()) }.take(max)
     }
 }

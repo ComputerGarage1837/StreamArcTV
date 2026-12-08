@@ -12,6 +12,6 @@
 
     <TextView
         android:id="@+id/txtLabel"
-        style="@style/NavLabel"
+        style="@style/VodNavLabel"
         android:gravity="center" />
 </LinearLayout>
