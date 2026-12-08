@@ -130,7 +130,6 @@ class PlayerActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            checkProviderRestart()
             updateStatus()
             handler.postDelayed(this, 250)
         }
@@ -395,6 +394,11 @@ class PlayerActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             autoPlays = 0   // someone is definitely watching
+            // A second press right after a channel change must land on the same CH button, not wherever focus fell.
+            if (zapFocusId != null) {
+                focusZapButton()
+                if (event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) zapFocusId = null
+            }
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-SEEK_STEP_MS); return true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(SEEK_STEP_MS); return true }
@@ -570,6 +574,7 @@ class PlayerActivity : AppCompatActivity() {
                 b.bufferBox.visibility =
                     if (playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                 if (playbackState == Player.STATE_BUFFERING) bufferingSince = SystemClock.elapsedRealtime()
+                if (playbackState == Player.STATE_ENDED && continueAfterProviderRestart()) return
                 if (playbackState == Player.STATE_ENDED) {
                     watchKey?.let { WatchProgress.ended(it) }
                     if (!isLive) offerNext()
@@ -608,7 +613,6 @@ class PlayerActivity : AppCompatActivity() {
             // Storage timeshift works on the raw MPEG-TS stream; swap an HLS address for it.
             val tsUrl = url.replace(Regex("\\.m3u8$"), ".ts")
             timeshift = TimeshiftServer(this, tsUrl, level.diskMinutes * 60_000L)
-            seenGeneration = 0
             playUrl = timeshift!!.localUrl
         }
         val item = MediaItem.Builder().setUri(playUrl)
@@ -769,8 +773,15 @@ class PlayerActivity : AppCompatActivity() {
         val rate = ts.rateBytesPerMs()
         if (rate <= 0.0 || deltaMs == 0L) return
         val posBytes = itemFromBytes + (p.currentPosition * rate).toLong()
-        val target = (posBytes + (deltaMs * rate).toLong())
-            .coerceIn(ts.baseBytes(), (ts.writtenBytes() - (rate * 1500).toLong()).coerceAtLeast(ts.baseBytes()))
+        // "Live" is a few seconds behind the newest byte (see TimeshiftServer.liveStartOffset). Skipping forward used to
+        // land 1.5 s behind it, where the player had almost nothing buffered and stalled again and again; and skipping
+        // forward while already live reopened the stream there too, throwing away the cushion it had.
+        val liveStart = ts.liveStartOffset()
+        if (deltaMs > 0 && posBytes >= liveStart) {
+            AppLog.i(TAG, "skip +${deltaMs / 1000}s ignored: already at live")
+            return
+        }
+        val target = (posBytes + (deltaMs * rate).toLong()).coerceIn(ts.baseBytes(), liveStart.coerceAtLeast(ts.baseBytes()))
         if (target == posBytes) return
         val wasPlaying = p.playWhenReady
         AppLog.i(TAG, "skip ${if (deltaMs > 0) "+" else ""}${deltaMs / 1000}s in the rewind buffer")
@@ -781,28 +792,25 @@ class PlayerActivity : AppCompatActivity() {
         updateStatus()
     }
 
-    /** Relay generation the current player item was opened against. */
-    private var seenGeneration = 0
-
     /**
-     * When the provider drops and restarts a channel, the relay starts its readers again at the live point, but the
-     * player used to carry on with the old timeline: it saw "half an hour buffered", sat there buffering and only
-     * recovered when the stall check reset it 15-40 seconds later. Reopen at live straight away instead.
+     * The provider dropped and restarted the channel some time ago, and the player has now played everything that was
+     * stored before that point (the relay ends an item there, because the restarted stream has a new clock). Carry on
+     * from the same place with a new item. This used to throw every viewer to live the moment the provider
+     * reconnected, which lost the rewind buffer of anyone who was paused or behind live.
      */
-    private fun checkProviderRestart() {
-        val ts = timeshift ?: return
-        val p = player ?: return
-        val g = ts.generation
-        if (g == seenGeneration) return
-        seenGeneration = g
-        AppLog.i(TAG, "provider restarted the stream; reopening at live")
+    private fun continueAfterProviderRestart(): Boolean {
+        val ts = timeshift ?: return false
+        val p = player ?: return false
+        val from = ts.takeJoin()
+        if (from < 0) return false
+        AppLog.i(TAG, "provider restarted the stream; carrying on from the rewind buffer at byte $from")
         cancelPendingSeek()
-        pausedTotalMs = 0L; pausedSince = 0L
         val wasPlaying = p.playWhenReady
-        itemFromBytes = ts.liveStartOffset()
-        p.setMediaItem(MediaItem.fromUri(ts.urlLive()))
+        itemFromBytes = from
+        p.setMediaItem(MediaItem.fromUri(ts.urlFrom(from)))
         p.prepare()
         p.playWhenReady = wasPlaying
+        return true
     }
 
     private fun goLive() {
@@ -904,6 +912,24 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---- Channel up / down -------------------------------------------------------
 
+    private var zapFocusId: Int? = null
+    private var zapFocusUntil = 0L
+
+    private fun focusZapButton() {
+        val v = zapFocusId?.let { pv.findViewById<View>(it) } ?: return
+        if (!v.isFocused && v.isShown) v.requestFocus()
+    }
+
+    /**
+     * Swapping the player hides and re-shows the controls, and focus then falls on the first button. The controls
+     * come back over a few frames, so keep putting focus back on the CH button until they have settled.
+     */
+    private fun restoreZapFocus() {
+        if (zapFocusId == null || isFinishing || isDestroyed) return
+        focusZapButton()
+        if (SystemClock.elapsedRealtime() < zapFocusUntil) pv.postDelayed({ restoreZapFocus() }, 60L) else zapFocusId = null
+    }
+
     private fun zapBy(delta: Int) {
         val s = com.streamarc.tv.player.ChannelQueue.step(delta) ?: return
         val svc = com.streamarc.tv.player.ChannelQueue.service ?: return
@@ -918,9 +944,15 @@ class PlayerActivity : AppCompatActivity() {
         guideStream = s
         b.txtNow.visibility = View.GONE
         cancelRetry()
+        // Swapping the player makes the controls lose focus, which then landed on the first button ("Audio &
+        // subtitles"): pressing OK again to keep changing channel opened the track picker instead.
+        val zapButton = currentFocus?.id?.takeIf { it == R.id.btnChannelUp || it == R.id.btnChannelDown }
         releasePlayer()
         initPlayer()
         pv.showController()   // brings up the title so the new channel is named
+        zapFocusId = zapButton
+        zapFocusUntil = SystemClock.elapsedRealtime() + 2_500L
+        restoreZapFocus()
         refreshNowPlaying(force = true)
     }
 
@@ -1155,13 +1187,36 @@ class PlayerActivity : AppCompatActivity() {
         if (!isLive) return
         val behindMs = behindLiveMs(p)
         val paused = !p.playWhenReady
-        behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS
+        // With the rewind buffer, live playback sits up to the relay's headroom behind the newest byte.
+        val liveSlackMs = if (timeshift != null) TimeshiftServer.LIVE_HEADROOM_MS else 0L
+        behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS + liveSlackMs
+        // "Live" sits a few seconds behind the newest video; the bar shows that as the live end, not as rewound.
+        updateLiveBar(if (behindNow) behindMs else 0L)
         b.txtLiveStatus.text = when {
             paused -> getString(R.string.paused_behind_fmt, clock(behindMs))
             behindNow -> getString(R.string.behind_live_fmt, clock(behindMs))
             else -> getString(R.string.live_now)
         }
         b.txtLiveStatus.isSelected = behindNow
+    }
+
+    /**
+     * On a live channel the player's own clock and progress bar are hidden: its position restarts at 0:00 with every
+     * skip and a live stream has no length, so they showed a meaningless time and "00:00". With the rewind buffer a
+     * bar of our own shows instead how much is stored (on the left, as time before live) and where playback is in it.
+     */
+    private fun updateLiveBar(behindMs: Long) {
+        val timeRow = pv.findViewById<View>(R.id.timeRow) ?: return
+        val liveRow = pv.findViewById<View>(R.id.liveRow) ?: return
+        timeRow.visibility = View.GONE
+        val ts = timeshift
+        val rate = ts?.rateBytesPerMs() ?: 0.0
+        if (ts == null || rate <= 0.0) { liveRow.visibility = View.GONE; return }
+        liveRow.visibility = View.VISIBLE
+        val storedMs = ((ts.writtenBytes() - ts.baseBytes()) / rate).toLong().coerceAtLeast(1L)
+        pv.findViewById<android.widget.TextView>(R.id.txtLiveBack).text = getString(R.string.live_bar_back_fmt, clock(storedMs))
+        pv.findViewById<android.widget.ProgressBar>(R.id.liveProgress).progress =
+            (1000 - behindMs.coerceIn(0L, storedMs) * 1000 / storedMs).toInt()
     }
 
     private fun behindLiveMs(p: ExoPlayer): Long {

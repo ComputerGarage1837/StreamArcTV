@@ -234,6 +234,8 @@
     <string name="playback_failed_fmt">Playback failed: %1$s</string>
     <string name="live_window_lost">Paused longer than the provider keeps; jumping back to live.</string>
     <string name="live_now">● LIVE</string>
+    <string name="live_bar_live">LIVE</string>
+    <string name="live_bar_back_fmt">−%1$s</string>
     <string name="seek_back_10">« 10 s</string>
     <string name="seek_fwd_10">10 s »</string>
     <string name="seek_needs_buffer">Skipping back and forward on an MPEG-TS channel needs a stored buffer: Settings → Playback → Playback buffer.</string>

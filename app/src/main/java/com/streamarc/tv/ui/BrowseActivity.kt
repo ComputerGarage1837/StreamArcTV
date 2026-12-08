@@ -131,6 +131,9 @@ class BrowseActivity : AppCompatActivity() {
             b.epgGrid.listener = object : EpgGridView.Listener {
                 override fun onFocusChanged(channel: Stream, programme: EpgProgramme?) {
                     showChannelDetails(channel, channel.streamId?.let { EpgCache.peek(service, it) }, programme)
+                    // "OK again for full screen" is only true while the highlighted channel is the one previewing.
+                    val previewing = preview != null && previewStream?.streamId != null && previewStream?.streamId == channel.streamId
+                    b.txtPreviewHint.visibility = if (previewing) View.VISIBLE else View.GONE
                 }
                 override fun onChannelClick(channel: Stream) {
                     if (previewStream?.streamId != null && previewStream?.streamId == channel.streamId) play(channel)
