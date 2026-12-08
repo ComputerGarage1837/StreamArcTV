@@ -8,7 +8,7 @@ version is shown to users inside the app when an update is available.
 ### Fixed
 - Short "Buffering" pauses when watching a channel right at live. A newly opened channel plays only two or three seconds behind the newest video, so any hiccup in the provider's delivery stopped the picture. For the first few minutes the player now plays very slightly slow (about 3%, with the sound at its normal pitch) until it has several seconds in hand, then carries on at normal speed.
 - One stall turning into a string of them. After a stall the player carried on with a single second in hand and ran dry again at once; it now waits for about three seconds of video first.
-- The TV guide scrolling in jerks. Every frame took two to three times as long to draw as a smooth scroll allows; moving through the channels is now fluid.
+- The TV guide scrolling in jerks. Every step took two to three times as long to draw as a smooth scroll allows; moving through the channels is now much smoother. The panel above the grid follows the highlight a moment after it stops moving.
 - A channel that is down at the provider leaving the screen on "Buffering" for minutes. If a channel does not answer at all, the player now says so after about 15 seconds, with a Retry button, instead of trying for a minute and a half and then starting over several times.
 - "Buffering…" showing over the picture while a channel was paused.
 - Opening a channel full screen from the guide's preview could be refused on accounts that allow one connection, because the preview had only just let go of it. The player now gives the provider a moment first.
