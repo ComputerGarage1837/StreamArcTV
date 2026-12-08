@@ -3,6 +3,12 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.98 — 2026-12-08
+
+### Fixed
+- Live TV losing its rewind buffer and jumping back to live. Whenever the provider dropped and restarted a channel (on some channels every few minutes), the player was sent to the live point straight away, so anyone who was paused or watching behind live lost their place. The recorded minutes are now kept: playback carries on from where you were, passes the point where the provider restarted, and stays behind live until you choose to go live.
+- Stalls right after skipping forward to live or selecting "go live". The player was started only a second or three behind the newest video, with almost nothing in hand, and stopped to buffer again and again (three times in the first 20 seconds on a 1080p channel). It now starts about ten seconds behind the newest video, and pressing skip forward when you are already live no longer restarts the stream.
+
 ## v1.0.97 — 2026-12-08
 
 ### Fixed

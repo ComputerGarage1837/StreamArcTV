@@ -130,7 +130,6 @@ class PlayerActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            checkProviderRestart()
             updateStatus()
             handler.postDelayed(this, 250)
         }
@@ -570,6 +569,7 @@ class PlayerActivity : AppCompatActivity() {
                 b.bufferBox.visibility =
                     if (playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                 if (playbackState == Player.STATE_BUFFERING) bufferingSince = SystemClock.elapsedRealtime()
+                if (playbackState == Player.STATE_ENDED && continueAfterProviderRestart()) return
                 if (playbackState == Player.STATE_ENDED) {
                     watchKey?.let { WatchProgress.ended(it) }
                     if (!isLive) offerNext()
@@ -608,7 +608,6 @@ class PlayerActivity : AppCompatActivity() {
             // Storage timeshift works on the raw MPEG-TS stream; swap an HLS address for it.
             val tsUrl = url.replace(Regex("\\.m3u8$"), ".ts")
             timeshift = TimeshiftServer(this, tsUrl, level.diskMinutes * 60_000L)
-            seenGeneration = 0
             playUrl = timeshift!!.localUrl
         }
         val item = MediaItem.Builder().setUri(playUrl)
@@ -769,8 +768,15 @@ class PlayerActivity : AppCompatActivity() {
         val rate = ts.rateBytesPerMs()
         if (rate <= 0.0 || deltaMs == 0L) return
         val posBytes = itemFromBytes + (p.currentPosition * rate).toLong()
-        val target = (posBytes + (deltaMs * rate).toLong())
-            .coerceIn(ts.baseBytes(), (ts.writtenBytes() - (rate * 1500).toLong()).coerceAtLeast(ts.baseBytes()))
+        // "Live" is a few seconds behind the newest byte (see TimeshiftServer.liveStartOffset). Skipping forward used to
+        // land 1.5 s behind it, where the player had almost nothing buffered and stalled again and again; and skipping
+        // forward while already live reopened the stream there too, throwing away the cushion it had.
+        val liveStart = ts.liveStartOffset()
+        if (deltaMs > 0 && posBytes >= liveStart) {
+            AppLog.i(TAG, "skip +${deltaMs / 1000}s ignored: already at live")
+            return
+        }
+        val target = (posBytes + (deltaMs * rate).toLong()).coerceIn(ts.baseBytes(), liveStart.coerceAtLeast(ts.baseBytes()))
         if (target == posBytes) return
         val wasPlaying = p.playWhenReady
         AppLog.i(TAG, "skip ${if (deltaMs > 0) "+" else ""}${deltaMs / 1000}s in the rewind buffer")
@@ -781,28 +787,25 @@ class PlayerActivity : AppCompatActivity() {
         updateStatus()
     }
 
-    /** Relay generation the current player item was opened against. */
-    private var seenGeneration = 0
-
     /**
-     * When the provider drops and restarts a channel, the relay starts its readers again at the live point, but the
-     * player used to carry on with the old timeline: it saw "half an hour buffered", sat there buffering and only
-     * recovered when the stall check reset it 15-40 seconds later. Reopen at live straight away instead.
+     * The provider dropped and restarted the channel some time ago, and the player has now played everything that was
+     * stored before that point (the relay ends an item there, because the restarted stream has a new clock). Carry on
+     * from the same place with a new item. This used to throw every viewer to live the moment the provider
+     * reconnected, which lost the rewind buffer of anyone who was paused or behind live.
      */
-    private fun checkProviderRestart() {
-        val ts = timeshift ?: return
-        val p = player ?: return
-        val g = ts.generation
-        if (g == seenGeneration) return
-        seenGeneration = g
-        AppLog.i(TAG, "provider restarted the stream; reopening at live")
+    private fun continueAfterProviderRestart(): Boolean {
+        val ts = timeshift ?: return false
+        val p = player ?: return false
+        val from = ts.takeJoin()
+        if (from < 0) return false
+        AppLog.i(TAG, "provider restarted the stream; carrying on from the rewind buffer at byte $from")
         cancelPendingSeek()
-        pausedTotalMs = 0L; pausedSince = 0L
         val wasPlaying = p.playWhenReady
-        itemFromBytes = ts.liveStartOffset()
-        p.setMediaItem(MediaItem.fromUri(ts.urlLive()))
+        itemFromBytes = from
+        p.setMediaItem(MediaItem.fromUri(ts.urlFrom(from)))
         p.prepare()
         p.playWhenReady = wasPlaying
+        return true
     }
 
     private fun goLive() {
@@ -1155,7 +1158,9 @@ class PlayerActivity : AppCompatActivity() {
         if (!isLive) return
         val behindMs = behindLiveMs(p)
         val paused = !p.playWhenReady
-        behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS
+        // With the rewind buffer, live playback sits up to the relay's headroom behind the newest byte.
+        val liveSlackMs = if (timeshift != null) TimeshiftServer.LIVE_HEADROOM_MS else 0L
+        behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS + liveSlackMs
         b.txtLiveStatus.text = when {
             paused -> getString(R.string.paused_behind_fmt, clock(behindMs))
             behindNow -> getString(R.string.behind_live_fmt, clock(behindMs))

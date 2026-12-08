@@ -79,12 +79,18 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     @Volatile var jumped = false
     /** Absolute byte offset the most recent reader connection started from. */
     @Volatile var lastStart = 0L; private set
-    /** Bumped when the upstream connection was re-established after a drop (see [serve]). */
-    /** Bumped when the upstream connection was re-established after a drop (see [serve]); the player watches it. */
-    @Volatile var generation = 0; private set
+    /**
+     * Absolute byte offsets where a new upstream connection's data begins (oldest first). The provider restarts the
+     * stream's clock on every connection, so one player item must never read across a join: a reader is ended cleanly
+     * when it reaches one, and the player opens a new item from that offset (see [takeJoin]). The stored data is kept,
+     * so a viewer who is paused or behind live keeps their place and their rewind buffer.
+     */
+    private val joins = ArrayList<Long>()
+    private var readerSeq = 0
+    /** Where the most recent reader was ended because it reached a join; -1 when it wasn't. */
+    @Volatile private var endedAtJoin = -1L
     /** Set when the home network is blocking the stream server ("host → private address"); see [Diagnose.privateRedirect]. */
     @Volatile var blockedBy: String? = null; private set
-    private var lastResetAt = 0L
     private var reconnecting = false
 
     /** Own connection pool (so closing this channel cuts only its connection), sharing the threads of [baseClient]. */
@@ -152,24 +158,19 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                                 firstByteAt = SystemClock.elapsedRealtime()
                                 AppLog.i(TAG, "first video data ${firstByteAt - openedAt}ms after opening the channel")
                             }
-                            written += n
                             if (reconnecting) {
                                 reconnecting = false
-                                // A fresh upstream connection restarts the stream's clock. Splicing it
-                                // onto the old bytes confuses the player (hours of phantom buffer,
-                                // then frame-dropping to catch up), so readers are told to reconnect
-                                // and start a clean timeline at the live point. Rate-limited so a
-                                // panel that drops the stream every few seconds doesn't cause a
-                                // restart storm.
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastResetAt > RESET_MIN_INTERVAL_MS) {
-                                    lastResetAt = now
-                                    generation++
-                                    AppLog.i(TAG, "upstream reconnected; readers restart at live (generation $generation)")
-                                } else {
-                                    AppLog.i(TAG, "upstream reconnected; spliced (reset ${(now - lastResetAt) / 1000}s ago)")
+                                // A fresh upstream connection restarts the stream's clock. Letting one player item
+                                // read across that point confuses the player (hours of phantom buffer, then
+                                // frame-dropping to catch up), so the point is recorded as a join: a reader is ended
+                                // when it gets there and the player carries on from it with a clean timeline.
+                                // Everything stored before it stays, so nobody is thrown to live.
+                                if (written > base) {
+                                    joins.add(written)
+                                    AppLog.i(TAG, "upstream reconnected; rewind buffer kept (${(written - base) shr 20} MB), stream continues at byte $written (join ${joins.size})")
                                 }
                             }
+                            written += n
                             lock.notifyAll()
                         }
                         attempt = 0
@@ -218,6 +219,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 chunks.removeAt(0)
                 oldest.file.delete()
                 base = next.start
+                joins.removeAll { it <= base }
             }
         }
     }
@@ -264,7 +266,9 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                     return
                 }
                 lastStart = start
-                val myGeneration = generation
+                val mySeq = synchronized(lock) { endedAtJoin = -1L; ++readerSeq }
+                // This connection's data must come from one upstream connection: it ends at the first join after here.
+                var segStart = start
                 val out = sock.getOutputStream()
                 val status = if (ranged) "206 Partial Content" else "200 OK"
                 out.write(("HTTP/1.1 $status\r\nContent-Type: video/mp2t\r\nAccept-Ranges: bytes\r\n" +
@@ -278,18 +282,26 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                     val chunk: Chunk
                     val avail: Long
                     synchronized(lock) {
-                        while (!closed && !failed && pos >= written && generation == myGeneration) lock.wait(250)
+                        while (!closed && !failed && pos >= written) lock.wait(250)
                         if (closed) return
-                        if ((failed && pos >= written) || generation != myGeneration) {
+                        if (failed && pos >= written) {
                             // Cut the connection hard (RST rather than a clean end of stream) so the
-                            // player treats it as an error and reloads at live, instead of "ended".
+                            // player treats it as an error instead of "ended".
                             try { sock.setSoLinger(true, 0) } catch (_: Exception) {}
                             return
                         }
-                        if (pos < base) { pos = base; jumped = true }
+                        if (pos < base) { pos = base; segStart = pos; jumped = true }
+                        val join = joins.firstOrNull { it > segStart } ?: Long.MAX_VALUE
+                        if (pos >= join) {
+                            // End of this upstream connection's data. A clean end of stream lets the player finish
+                            // what it has buffered and then ask where to carry on (takeJoin), so nothing is skipped.
+                            if (mySeq == readerSeq) endedAtJoin = join
+                            raf?.close()
+                            return
+                        }
                         chunk = chunks.last { it.start <= pos }
                         val chunkEnd = chunks.getOrNull(chunks.indexOf(chunk) + 1)?.start ?: written
-                        avail = minOf(chunkEnd, written) - pos
+                        avail = minOf(chunkEnd, written, join) - pos
                     }
                     if (avail <= 0) continue
                     if (current !== chunk) {
@@ -326,19 +338,28 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         written.toDouble() / elapsed
     }
 
+    /**
+     * When the player's item has ended: the byte offset to carry on from if that was because its reader reached a
+     * join (the provider restarted the stream), or -1 if it ended for another reason. Clears the mark.
+     */
+    fun takeJoin(): Long = synchronized(lock) { endedAtJoin.also { endedAtJoin = -1L } }
+
     /** Byte offset a little behind the newest data, so playback from there has something to read. */
     private fun liveOffset(): Long = liveStartOffset()
 
     /**
      * Where "live" playback starts: about [LIVE_HEADROOM_MS] behind the newest data (at least [LIVE_HEADROOM] bytes).
      * Starting only half a megabyte behind left a 1080p channel under a second of slack, and it stalled every couple
-     * of seconds after the provider restarted a stream.
+     * of seconds after the provider restarted a stream. Three seconds was still too little: a player that close to
+     * the newest byte ran dry whenever the provider's delivery paused briefly (stalls 1, 7 and 19 seconds after
+     * skipping forward to live, and 14 seconds after "go live", on a 1080p channel).
+     * Never before the newest join, so going live right after the provider restarted doesn't start in the old data.
      */
     fun liveStartOffset(): Long = synchronized(lock) {
         val rate = if (written == 0L || firstByteAt == 0L) 0.0
             else written.toDouble() / (SystemClock.elapsedRealtime() - firstByteAt).coerceAtLeast(1L)
         val headroom = maxOf(LIVE_HEADROOM, (rate * LIVE_HEADROOM_MS).toLong())
-        (written - headroom).coerceAtLeast(base)
+        (written - headroom).coerceAtLeast(joins.lastOrNull() ?: base).coerceAtLeast(base)
     }
 
     /**
@@ -367,9 +388,9 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024   // keep at least 1 GB free
         private const val MAX_TOTAL_BYTES = 8L * 1024 * 1024 * 1024  // hard ceiling per channel
         private const val GIVE_UP_MS = 90_000L
-        private const val RESET_MIN_INTERVAL_MS = 10_000L
         private const val LIVE_HEADROOM = 512L * 1024
-        private const val LIVE_HEADROOM_MS = 3_000L
+        /** How far behind the newest data "live" playback starts; the player counts anything within it as live. */
+        const val LIVE_HEADROOM_MS = 10_000L
         private const val NO_DATA_WARN_MS = 10_000L
 
         /** Counts down when the most recent relay has hung up on the provider; the next relay waits for it. */
