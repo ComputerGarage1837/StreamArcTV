@@ -92,6 +92,12 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     /** Set when the home network is blocking the stream server ("host → private address"); see [Diagnose.privateRedirect]. */
     @Volatile var blockedBy: String? = null; private set
     private var reconnecting = false
+    // Download thread only.
+    private var outFile: RandomAccessFile? = null
+    private var chunkLen = 0L
+    private val tail = ByteArray(NEEDLE_BYTES)
+    private var tailLen = 0
+    private val storedScan = PtsScanner()
 
     /** Own connection pool (so closing this channel cuts only its connection), sharing the threads of [baseClient]. */
     private val client = baseClient.newBuilder().connectionPool(okhttp3.ConnectionPool(1, 10, TimeUnit.SECONDS)).build()
@@ -126,8 +132,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         var attempt = 0
         var connections = 0
         var lastFailure = 0L
-        var raf: RandomAccessFile? = null
-        var chunkLen = 0L
+        var resume: Resume? = null
         val buf = ByteArray(64 * 1024)
         while (!closed) {
             try {
@@ -140,43 +145,23 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                         AppLog.i(TAG, "provider answered HTTP ${resp.code} in ${SystemClock.elapsedRealtime() - connectStart}ms" +
                             "${if (resp.request.url.host != req.url.host) " (redirected to ${resp.request.url.host})" else ""}")
                     val input = resp.body?.byteStream() ?: throw IOException("Empty body")
+                    if (tailLen == NEEDLE_BYTES && storedScan.maxPts >= 0 && synchronized(lock) { reconnecting && written > base })
+                        resume = Resume()
                     while (!closed) {
                         val n = input.read(buf)
                         if (n < 0) throw IOException("Stream ended")
-                        if (raf == null || chunkLen >= CHUNK_BYTES) {
-                            raf?.close()
-                            val chunk = Chunk(written, File(dir, "c${written}.ts"), SystemClock.elapsedRealtime())
-                            raf = RandomAccessFile(chunk.file, "rw")
-                            chunkLen = 0
-                            synchronized(lock) { chunks.add(chunk) }
-                            trim()
-                        }
-                        raf!!.write(buf, 0, n)
-                        chunkLen += n
-                        synchronized(lock) {
-                            if (firstByteAt == 0L) {
-                                firstByteAt = SystemClock.elapsedRealtime()
-                                AppLog.i(TAG, "first video data ${firstByteAt - openedAt}ms after opening the channel")
-                            }
-                            if (reconnecting) {
-                                reconnecting = false
-                                // A fresh upstream connection restarts the stream's clock. Letting one player item
-                                // read across that point confuses the player (hours of phantom buffer, then
-                                // frame-dropping to catch up), so the point is recorded as a join: a reader is ended
-                                // when it gets there and the player carries on from it with a clean timeline.
-                                // Everything stored before it stays, so nobody is thrown to live.
-                                if (written > base) {
-                                    joins.add(written)
-                                    AppLog.i(TAG, "upstream reconnected; rewind buffer kept (${(written - base) shr 20} MB), stream continues at byte $written (join ${joins.size})")
-                                }
-                            }
-                            written += n
-                            lock.notifyAll()
+                        val r = resume
+                        if (r == null) store(buf, 0, n)
+                        else {
+                            val from = r.search(buf, n)
+                            if (from >= 0) { resume = null; store(buf, from, n - from) }
                         }
                         attempt = 0
                     }
                 }
             } catch (e: Exception) {
+                resume?.discard()
+                resume = null
                 if (closed) break
                 val now = SystemClock.elapsedRealtime()
                 if (attempt == 0) lastFailure = now
@@ -202,7 +187,184 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 try { Thread.sleep((1000L * attempt).coerceAtMost(5000L)) } catch (_: InterruptedException) { break }
             }
         }
-        try { raf?.close() } catch (_: IOException) {}
+        resume?.discard()
+        try { outFile?.close() } catch (_: IOException) {}
+    }
+
+    /** Appends upstream bytes to the stored stream. Download thread only. */
+    private fun store(b: ByteArray, off: Int, n: Int) {
+        if (n <= 0) return
+        if (outFile == null || chunkLen >= CHUNK_BYTES) {
+            outFile?.close()
+            val chunk = Chunk(written, File(dir, "c${written}.ts"), SystemClock.elapsedRealtime())
+            outFile = RandomAccessFile(chunk.file, "rw")
+            chunkLen = 0
+            synchronized(lock) { chunks.add(chunk) }
+            trim()
+        }
+        outFile!!.write(b, off, n)
+        chunkLen += n
+        // Remember the newest bytes: after a reconnect they are looked for in what the provider sends again.
+        if (n >= NEEDLE_BYTES) {
+            System.arraycopy(b, off + n - NEEDLE_BYTES, tail, 0, NEEDLE_BYTES)
+            tailLen = NEEDLE_BYTES
+        } else {
+            val keep = minOf(tailLen, NEEDLE_BYTES - n)
+            System.arraycopy(tail, tailLen - keep, tail, 0, keep)
+            System.arraycopy(b, off, tail, keep, n)
+            tailLen = keep + n
+        }
+        synchronized(lock) {
+            if (firstByteAt == 0L) {
+                firstByteAt = SystemClock.elapsedRealtime()
+                AppLog.i(TAG, "first video data ${firstByteAt - openedAt}ms after opening the channel")
+            }
+            if (reconnecting) {
+                reconnecting = false
+                // The new connection's data could not be spliced onto what is stored (see [Resume]). Letting one
+                // player item read across such a point confuses the player (hours of phantom buffer, then
+                // frame-dropping to catch up), so the point is recorded as a join: a reader is ended when it gets
+                // there and the player carries on from it with a clean timeline. Everything stored before it stays,
+                // so nobody is thrown to live.
+                if (written > base) {
+                    joins.add(written)
+                    storedScan.reset()
+                    AppLog.i(TAG, "upstream reconnected; rewind buffer kept (${(written - base) shr 20} MB), stream continues at byte $written (join ${joins.size})")
+                }
+            }
+            written += n
+            lock.notifyAll()
+        }
+        storedScan.feed(b, off, n)
+    }
+
+    /**
+     * Splices a new upstream connection onto the stored stream. A provider starts every connection some seconds back
+     * (15 s on the one this was measured on) and sends that video again, byte for byte: stored as it comes, the viewer
+     * saw those seconds twice at every reconnect and fell that much further behind live. So the newest stored bytes are
+     * looked for in the new connection's data, and only what follows them is stored: the stream then continues without
+     * a break, and no join is needed. What is read while looking is kept aside; when the data turns out not to overlap
+     * (the provider resumed ahead, restarted its clock, or sent a different encode) it is stored after all, as a join.
+     */
+    private inner class Resume {
+        private val needle = tail.copyOf()
+        private val fail = IntArray(NEEDLE_BYTES)
+        private var k = 0
+        private val incoming = PtsScanner()
+        private val spoolFile = File(dir, "resume.tmp")
+        private val spool = RandomAccessFile(spoolFile, "rw").apply { setLength(0) }
+        private var spooled = 0L
+
+        init {
+            var j = 0
+            for (i in 1 until NEEDLE_BYTES) {
+                while (j > 0 && needle[i] != needle[j]) j = fail[j - 1]
+                if (needle[i] == needle[j]) j++
+                fail[i] = j
+            }
+        }
+
+        fun discard() {
+            try { spool.close() } catch (_: IOException) {}
+            spoolFile.delete()
+        }
+
+        /** Returns the index in [b] from which the bytes are new and still have to be stored, or -1 while undecided. */
+        fun search(b: ByteArray, n: Int): Int {
+            incoming.feed(b, 0, n)
+            val have = storedScan.maxPts
+            val first = incoming.firstPts
+            var i = 0
+            while (i < n) {
+                val c = b[i++]
+                while (k > 0 && needle[k] != c) k = fail[k - 1]
+                if (needle[k] == c) k++
+                if (k == NEEDLE_BYTES) {
+                    val skipped = spooled + i
+                    discard()
+                    val at = synchronized(lock) { reconnecting = false; written }
+                    val secs = if (first in 0..have) (have - first) / 90_000.0 else 0.0
+                    AppLog.i(TAG, "upstream reconnected; skipped ${skipped shr 10} KB the provider sent again " +
+                        "(about ${"%.1f".format(java.util.Locale.US, secs)}s), stream continues unbroken at byte $at")
+                    return i
+                }
+            }
+            spool.write(b, 0, n)
+            spooled += n
+            val why = when {
+                first >= 0 && first > have -> "it resumed ahead of what is stored"
+                first >= 0 && first < have - MAX_REPLAY_PTS -> "its clock restarted"
+                incoming.maxPts > have + PASSED_PTS -> "what it sent again does not match what is stored"
+                first < 0 && spooled > BLIND_BYTES -> "no video timestamps found"
+                spooled > SPOOL_MAX_BYTES -> "no match in ${spooled shr 20} MB"
+                else -> return -1
+            }
+            AppLog.i(TAG, "upstream reconnected; not spliced: $why")
+            spool.seek(0)
+            val t = ByteArray(64 * 1024)
+            while (true) {
+                val m = spool.read(t)
+                if (m <= 0) break
+                store(t, 0, m)
+            }
+            discard()
+            return n
+        }
+    }
+
+    /** Finds video timestamps (90 kHz) in an MPEG-TS byte stream that is fed to it in arbitrary pieces. */
+    private class PtsScanner {
+        var firstPts = -1L; private set
+        var maxPts = -1L; private set
+        private val head = ByteArray(HEAD)
+        private var inPacket = 0   // bytes of the current packet seen so far; 0 = waiting for a sync byte
+
+        fun reset() { firstPts = -1L; maxPts = -1L; inPacket = 0 }
+
+        fun feed(b: ByteArray, off: Int, len: Int) {
+            var i = off
+            val end = off + len
+            while (i < end) {
+                if (inPacket == 0 && b[i] != 0x47.toByte()) { i++; continue }
+                if (inPacket < HEAD) {
+                    val take = minOf(HEAD - inPacket, end - i)
+                    System.arraycopy(b, i, head, inPacket, take)
+                    inPacket += take
+                    i += take
+                    if (inPacket == HEAD) parse()
+                } else {
+                    val take = minOf(PACKET - inPacket, end - i)
+                    inPacket += take
+                    i += take
+                }
+                if (inPacket == PACKET) inPacket = 0
+            }
+        }
+
+        private fun parse() {
+            val h = head
+            if ((h[1].toInt() and 0x40) == 0) return                 // not the start of a PES packet
+            val afc = (h[3].toInt() shr 4) and 3
+            if ((afc and 1) == 0) return                             // no payload
+            var q = 4
+            if ((afc and 2) != 0) q += 1 + (h[4].toInt() and 0xFF)   // skip the adaptation field
+            if (q + 14 > HEAD) return
+            if (h[q].toInt() != 0 || h[q + 1].toInt() != 0 || h[q + 2].toInt() != 1) return
+            val sid = h[q + 3].toInt() and 0xFF
+            if (sid < 0xE0 || sid > 0xEF) return                     // video streams only
+            if ((h[q + 7].toInt() and 0x80) == 0) return             // no PTS
+            val r = q + 9
+            val pts = ((h[r].toLong() and 0x0E) shl 29) or ((h[r + 1].toLong() and 0xFF) shl 22) or
+                ((h[r + 2].toLong() and 0xFE) shl 14) or ((h[r + 3].toLong() and 0xFF) shl 7) or
+                ((h[r + 4].toLong() and 0xFF) shr 1)
+            if (firstPts < 0) firstPts = pts
+            if (pts > maxPts) maxPts = pts
+        }
+
+        private companion object {
+            const val PACKET = 188
+            const val HEAD = 64
+        }
     }
 
     /** Drops chunks that are entirely older than the window, or the oldest ones when storage is short. */
@@ -391,6 +553,12 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val LIVE_HEADROOM = 512L * 1024
         /** How far behind the newest data "live" playback starts; the player counts anything within it as live. */
         const val LIVE_HEADROOM_MS = 10_000L
+        /** How many of the newest stored bytes are looked for in a new connection (16 TS packets). */
+        private const val NEEDLE_BYTES = 188 * 16
+        private const val MAX_REPLAY_PTS = 120L * 90_000
+        private const val PASSED_PTS = 2L * 90_000
+        private const val BLIND_BYTES = 4L * 1024 * 1024
+        private const val SPOOL_MAX_BYTES = 96L * 1024 * 1024
         private const val NO_DATA_WARN_MS = 10_000L
 
         /** Counts down when the most recent relay has hung up on the provider; the next relay waits for it. */
