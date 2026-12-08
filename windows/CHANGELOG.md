@@ -3,6 +3,11 @@
 All notable changes to the Windows edition are listed here. The section for each version is shown
 to users inside the app when an update is available.
 
+## v1.1.37 — 2026-12-08
+
+### Fixed
+- Channel, movie and series lists failing to load with the message "The JSON property name for 'StreamArcTV.Data.Stream.releasedate' collides with another property". This came in with 1.1.35's New Movies / New Series rows.
+
 ## v1.1.36 — 2026-12-07
 
 ### Fixed

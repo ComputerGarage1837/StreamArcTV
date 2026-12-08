@@ -105,9 +105,10 @@ public class Stream
     [JsonPropertyName("rating")] public JsonElement? RatingRaw { get; set; }
     [JsonPropertyName("added")] public JsonElement? AddedRaw { get; set; }
     [JsonPropertyName("year")] public JsonElement? YearRaw { get; set; }
+    // Names are matched without regard to case (see Json.Options), so "releaseDate" also reads panels that send
+    // "releasedate". A second property spelled "releasedate" collided with it and stopped every list from loading.
     [JsonPropertyName("releaseDate")] public JsonElement? ReleaseDateRaw { get; set; }
     [JsonPropertyName("release_date")] public JsonElement? ReleaseDateRaw2 { get; set; }
-    [JsonPropertyName("releasedate")] public JsonElement? ReleaseDateRaw3 { get; set; }
 
     // The raw JSON is parsed once per field and remembered: these are read thousands of times while filtering.
     private string? _name, _streamId, _seriesId, _icon, _cover, _genre, _categoryId, _added;
@@ -159,7 +160,7 @@ public class Stream
                 if (y < 1900 || y > 2100) return null;
                 return y * 12 + (m is >= 1 and <= 12 ? m.Value : 6);
             }
-            _releaseMonths = FromDate(ReleaseDateRaw.Str()) ?? FromDate(ReleaseDateRaw2.Str()) ?? FromDate(ReleaseDateRaw3.Str()) ?? FromDate(YearRaw.Str());
+            _releaseMonths = FromDate(ReleaseDateRaw.Str()) ?? FromDate(ReleaseDateRaw2.Str()) ?? FromDate(YearRaw.Str());
             if (_releaseMonths == null)
             {
                 var n = Name;
