@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "packageName": "com.computergarage.streamarctv",
-  "versionName": "1.0.97",
-  "versionCode": 10097,
+  "versionName": "1.0.98",
+  "versionCode": 10098,
   "apk": {
-    "assetName": "Stream-Arc-TV-1.0.97.apk",
-    "sha256": "6621850f3176e05d317611df3756b949753c9b327f77aa558c480224696115d5",
-    "sizeBytes": 16846411
+    "assetName": "Stream-Arc-TV-1.0.98.apk",
+    "sha256": "ed9abe136144bb8e8ce0fd1ea2978b12860a9a8199483d1be10a6f3030ae13a5",
+    "sizeBytes": 16851437
   }
 }
