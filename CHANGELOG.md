@@ -3,6 +3,11 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.95 — 2026-12-07
+
+### Fixed
+- The app freezing ("not responding") in Movies & Series, often on a movie page or right after coming back from one. Building the VOD home went over the whole catalogue on the screen's own thread (2.5 to 9 seconds with 24,000 titles on a TV box), and it also ran when a refresh finished while another screen was showing. The rows are now built in the background, only while the home is on screen, and each title's genres are worked out once instead of hundreds of thousands of times.
+
 ## v1.0.94 — 2026-12-07
 
 ### Fixed

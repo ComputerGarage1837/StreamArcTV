@@ -228,9 +228,7 @@ class VodHomeActivity : AppCompatActivity() {
                 b.progress.visibility = View.GONE
                 featured = (CatalogCache.recentlyAdded(movies, 40).filter { !it.image.isNullOrBlank() }.take(4) +
                     CatalogCache.recentlyAdded(series, 40).filter { !it.image.isNullOrBlank() }.take(2))
-                val t1 = android.os.SystemClock.elapsedRealtime()
                 render()
-                com.streamarc.tv.util.AppLog.mem("Vod", "home: first render took ${android.os.SystemClock.elapsedRealtime() - t1} ms")
                 loadNextEpisodes()
             } catch (e: OutOfMemoryError) {
                 b.progress.visibility = View.GONE
@@ -293,7 +291,40 @@ class VodHomeActivity : AppCompatActivity() {
 
     // ---- Rows -------------------------------------------------------------------
 
+    private var renderSerial = 0
+    private var renderSkipped = false
+
+    /**
+     * Rebuilds the rows. Working them out goes over the whole catalogue (24,000 titles on some panels), which took
+     * 2.5 to 9 seconds on the main thread of a TV box: long enough for Android to report the app as not responding,
+     * even from the movie page on top, since this also ran when a refresh finished in the background. The rows are
+     * now built on a background thread, and not at all while this screen is hidden (it rebuilds when shown again).
+     */
     private fun render() {
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) { renderSkipped = true; return }
+        renderSkipped = false
+        val serial = ++renderSerial
+        lifecycleScope.launch {
+            val t = android.os.SystemClock.elapsedRealtime()
+            val rows = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { buildRows() }
+            } catch (e: Exception) {
+                com.streamarc.tv.util.AppLog.w("Vod", "home: rows not built: ${e.message}")
+                return@launch
+            }
+            if (serial != renderSerial) return@launch   // a newer rebuild has started
+            rowsAdapter.submit(rows)
+            val took = android.os.SystemClock.elapsedRealtime() - t
+            if (took > 1_000) com.streamarc.tv.util.AppLog.i("Vod", "home: rows built in $took ms (off the main thread)")
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (renderSkipped) render()
+    }
+
+    private fun buildRows(): List<Row> {
         val rows = ArrayList<Row>()
         if (featured.isNotEmpty()) rows.add(Row.Hero)
 
@@ -335,7 +366,7 @@ class VodHomeActivity : AppCompatActivity() {
                 startActivity(BrowseActivity.intent(this, service, ContentKind.SERIES, BrowseActivity.GENRE_PREFIX + g))
             })
         }
-        rowsAdapter.submit(rows)
+        return rows
     }
 
     /** Titles that share a genre with what was finished most recently, best rated first. */
