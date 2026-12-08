@@ -8,6 +8,7 @@ version is shown to users inside the app when an update is available.
 ### Fixed
 - The "behind live" time reading far too high after a channel had stalled or been restarted by the provider (ten seconds behind could show as half a minute), which also left too small a cushion when going back to live. The player now measures this from the video itself instead of from how fast data happened to arrive.
 - Skip forward while already live sometimes restarting the stream instead of being ignored, once a channel had been playing for a while.
+- Plugging in or unplugging a USB or wireless keyboard, mouse or remote receiver while a channel was playing restarted the player, which threw away the rewind buffer and jumped back to live. The player (and multi-view) now carry on untouched.
 
 ## v1.0.98 — 2026-12-08
 
