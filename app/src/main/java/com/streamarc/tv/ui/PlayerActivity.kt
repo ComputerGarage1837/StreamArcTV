@@ -394,6 +394,11 @@ class PlayerActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             autoPlays = 0   // someone is definitely watching
+            // A second press right after a channel change must land on the same CH button, not wherever focus fell.
+            if (zapFocusId != null) {
+                focusZapButton()
+                if (event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) zapFocusId = null
+            }
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-SEEK_STEP_MS); return true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(SEEK_STEP_MS); return true }
@@ -907,6 +912,24 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---- Channel up / down -------------------------------------------------------
 
+    private var zapFocusId: Int? = null
+    private var zapFocusUntil = 0L
+
+    private fun focusZapButton() {
+        val v = zapFocusId?.let { pv.findViewById<View>(it) } ?: return
+        if (!v.isFocused && v.isShown) v.requestFocus()
+    }
+
+    /**
+     * Swapping the player hides and re-shows the controls, and focus then falls on the first button. The controls
+     * come back over a few frames, so keep putting focus back on the CH button until they have settled.
+     */
+    private fun restoreZapFocus() {
+        if (zapFocusId == null || isFinishing || isDestroyed) return
+        focusZapButton()
+        if (SystemClock.elapsedRealtime() < zapFocusUntil) pv.postDelayed({ restoreZapFocus() }, 60L) else zapFocusId = null
+    }
+
     private fun zapBy(delta: Int) {
         val s = com.streamarc.tv.player.ChannelQueue.step(delta) ?: return
         val svc = com.streamarc.tv.player.ChannelQueue.service ?: return
@@ -927,7 +950,9 @@ class PlayerActivity : AppCompatActivity() {
         releasePlayer()
         initPlayer()
         pv.showController()   // brings up the title so the new channel is named
-        zapButton?.let { id -> pv.findViewById<View>(id)?.let { v -> v.post { v.requestFocus() } } }
+        zapFocusId = zapButton
+        zapFocusUntil = SystemClock.elapsedRealtime() + 2_500L
+        restoreZapFocus()
         refreshNowPlaying(force = true)
     }
 
@@ -1161,11 +1186,12 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (!isLive) return
         val behindMs = behindLiveMs(p)
-        updateLiveBar(behindMs)
         val paused = !p.playWhenReady
         // With the rewind buffer, live playback sits up to the relay's headroom behind the newest byte.
         val liveSlackMs = if (timeshift != null) TimeshiftServer.LIVE_HEADROOM_MS else 0L
         behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS + liveSlackMs
+        // "Live" sits a few seconds behind the newest video; the bar shows that as the live end, not as rewound.
+        updateLiveBar(if (behindNow) behindMs else 0L)
         b.txtLiveStatus.text = when {
             paused -> getString(R.string.paused_behind_fmt, clock(behindMs))
             behindNow -> getString(R.string.behind_live_fmt, clock(behindMs))
