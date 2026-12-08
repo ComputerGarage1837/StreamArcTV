@@ -600,7 +600,7 @@ class VodHomeActivity : AppCompatActivity() {
         inner class HeroVH(val vb: ItemVodHeroBinding) : RecyclerView.ViewHolder(vb.root)
         inner class RowVH(val vb: ItemVodRowBinding) : RecyclerView.ViewHolder(vb.root) {
             val cards = CardsAdapter()
-            val lm = LinearLayoutManager(vb.root.context, LinearLayoutManager.HORIZONTAL, false).apply { initialPrefetchItemCount = 8 }
+            val lm = RowLayoutManager(vb.root.context).apply { initialPrefetchItemCount = 8 }
             /** The row this view is showing now. */
             var title: String? = null
             init {
@@ -638,16 +638,24 @@ class VodHomeActivity : AppCompatActivity() {
                     vb.btnSeeAll.visibility = if (row.seeAll != null) View.VISIBLE else View.GONE
                     vb.btnSeeAll.setOnClickListener { row.seeAll?.invoke() }
                     val focused = if (sameRow) vb.listCards.focusedChild?.let { vb.listCards.getChildAdapterPosition(it) } ?: -1 else -1
+                    val key = h.cards.keyAt(focused)
                     val rebuilt = h.cards.submit(row.cards, sameRow)
                     if (!sameRow) {
                         // A view reused for another row must not keep that row's sideways position.
                         val saved = rowScroll.remove(row.title)
                         if (saved != null) h.lm.onRestoreInstanceState(saved) else h.lm.scrollToPosition(0)
-                    } else if (rebuilt && focused >= 0 && row.cards.isNotEmpty()) {
-                        // This row gained or lost a card while the remote was on it: stay on the same place in the row.
-                        val index = focused.coerceAtMost(row.cards.size - 1)
-                        androidx.core.view.OneShotPreDrawListener.add(vb.listCards) {
-                            (h.lm.findViewByPosition(index) ?: h.lm.getChildAt(0))?.requestFocus()
+                    } else if (focused >= 0 && row.cards.isNotEmpty()) {
+                        // The remote is on this row. Follow its card if it moved (the title just watched goes to the
+                        // front of "Continue watching"); if the card is gone, stay on the same place in the row.
+                        val index = when {
+                            key != null && h.cards.keyAt(focused) == key -> focused
+                            else -> (0 until row.cards.size).firstOrNull { h.cards.keyAt(it) == key } ?: focused.coerceAtMost(row.cards.size - 1)
+                        }
+                        if (rebuilt || index != focused) {
+                            h.lm.scrollToPosition(index)
+                            androidx.core.view.OneShotPreDrawListener.add(vb.listCards) {
+                                (h.lm.findViewByPosition(index) ?: h.lm.getChildAt(0))?.requestFocus()
+                            }
                         }
                     }
                 }
@@ -698,9 +706,31 @@ class VodHomeActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A row of posters. Left from its first card goes to the side menu and Right from its last card stays put.
+     * (Left alone, Android looked for the nearest card in any other row first, so Left from the start of a row
+     * could hop to the row above instead of reaching the menu.)
+     */
+    private inner class RowLayoutManager(ctx: Context) : LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false) {
+        override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+            if (direction != View.FOCUS_LEFT && direction != View.FOCUS_RIGHT) return null
+            val item = findContainingItemView(focused) ?: return null
+            val pos = getPosition(item)
+            return when {
+                direction == View.FOCUS_LEFT && pos == 0 ->
+                    if (b.nav.orientation == LinearLayout.VERTICAL) b.navHome else null   // side rail only; a phone held upright has tabs on top
+                direction == View.FOCUS_RIGHT && pos == itemCount - 1 -> focused
+                else -> null
+            }
+        }
+    }
+
     private inner class CardsAdapter : RecyclerView.Adapter<CardsAdapter.VH>() {
         private var items: List<Card> = emptyList()
         inner class VH(val vb: ItemVodCardBinding) : RecyclerView.ViewHolder(vb.root)
+        /** What the card at [i] is, to recognise it again after the row is rebuilt. */
+        fun keyAt(i: Int): String? = items.getOrNull(i)?.let { it.title + "|" + it.image }
+
         /** Shows [list]; with [inPlace] and the same number of cards they are refreshed where they are. True when rebuilt. */
         fun submit(list: List<Card>, inPlace: Boolean): Boolean {
             val same = inPlace && list.size == items.size

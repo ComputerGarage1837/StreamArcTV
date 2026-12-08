@@ -9,6 +9,7 @@ version is shown to users inside the app when an update is available.
 - Skipping back in a film or episode stopping the picture for up to eight seconds. The player kept nothing it had already played, so every skip back reopened the stream. It now keeps the last few seconds, and a skip back carries on almost at once.
 - The "Resume from…" question opening with nothing highlighted, so OK on the remote did nothing until an arrow was pressed. It now opens on Resume.
 - The remote's highlight being lost when coming back from a film or episode. On the Video on Demand home, a show's episode list and the poster grid, it had jumped to the side menu or the back arrow and you had to find your place again. It now stays on the poster or episode you opened.
+- Left from the first poster of a row on the Video on Demand home sometimes jumping to a poster in the row above instead of going to the side menu.
 - Holding Down in the poster grid throwing the highlight out of the grid when it scrolled faster than the posters could be drawn.
 - A row on the Video on Demand home that had been scrolled sideways showing up scrolled on a different row, or forgetting its place, after scrolling up and down.
 - The Video on Demand home scrolling in jerks: one step in four was slow to draw, because each row of posters was rebuilt from nothing as it came on screen.

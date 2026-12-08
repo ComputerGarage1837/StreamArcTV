@@ -983,9 +983,16 @@ class BrowseActivity : AppCompatActivity() {
                 target = last
             }
             findViewByPosition(target)?.let { if (it.isFocusable) return it }
-            scrollToPosition(target)
+            // Not laid out yet. Let the scroll already under way carry on (or start one) and keep the highlight where
+            // it is for this press. (Jumping the list here cut the running scroll short and left the highlighted
+            // poster half off the top of the screen.)
+            rv?.let { if (it.scrollState == RecyclerView.SCROLL_STATE_IDLE) it.smoothScrollBy(0, if (direction == View.FOCUS_DOWN) item.height else -item.height) }
             return focused
         }
+
+        private var rv: RecyclerView? = null
+        override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
+        override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null }
     }
 
     /** Movie posters (grid) and plain lists. */
