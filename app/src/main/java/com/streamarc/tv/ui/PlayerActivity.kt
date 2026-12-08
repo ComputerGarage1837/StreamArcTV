@@ -1202,6 +1202,8 @@ class PlayerActivity : AppCompatActivity() {
      */
     private fun tuneLiveSpeed(p: ExoPlayer) {
         if (timeshift == null || p.playbackState != Player.STATE_READY || !p.playWhenReady) return
+        // Providers send the first seconds of a channel in a burst: let that arrive before judging the cushion.
+        if (p.currentPosition < 2_000L && p.playbackParameters.speed == 1f) return
         val buffered = p.totalBufferedDuration
         val speed = p.playbackParameters.speed
         val want = when {
