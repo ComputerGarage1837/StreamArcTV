@@ -3,6 +3,14 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.97 — 2026-12-08
+
+### Fixed
+- Channels that can never load while the rewind buffer is on no longer make the player reconnect dozens of times a second. Once the provider's stream has been unreachable for good, the player now gets a clear "unavailable" answer and the screen's normal retry (with pauses between attempts) takes over.
+
+### Changed
+- A clear message when the home network blocks a channel's video server. Some routers and DNS filters (eero's "Block threats", for one) answer the server's name with the router's own address, so the channel just spins and fails. The app now recognises this straight away and says what to change, instead of retrying for a minute and a half.
+
 ## v1.0.96 — 2026-12-08
 
 ### Fixed

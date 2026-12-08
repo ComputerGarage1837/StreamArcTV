@@ -113,6 +113,7 @@ class PlayerActivity : AppCompatActivity() {
     private var guideService: com.streamarc.tv.data.Service? = null
     private var nowCheckedAt = 0L
     private var nowFetching = false
+    private var loadErrors = 0
     /** Channel whose own programme lookup has already been tried; it is never repeated for the same channel. */
     private var nowFetchedFor: String? = null
     /** The other stream format (HLS / TS) was already tried for this channel. */
@@ -490,7 +491,7 @@ class PlayerActivity : AppCompatActivity() {
             .build()
         player = p
         pv.player = p
-        bytesLoaded = 0L; loadsStarted = 0; lastLoadError = null; bufferingSince = SystemClock.elapsedRealtime()
+        bytesLoaded = 0L; loadsStarted = 0; lastLoadError = null; loadErrors = 0; bufferingSince = SystemClock.elapsedRealtime()
         videoInfo = null; decoderName = null; firstFrame = false; formatChecked = false
         p.addAnalyticsListener(object : AnalyticsListener {
             override fun onLoadStarted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
@@ -498,7 +499,12 @@ class PlayerActivity : AppCompatActivity() {
             }
             override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
                 lastLoadError = describeIo(error)
-                AppLog.e(TAG, "load error bytes=${loadEventInfo.bytesLoaded} cancelled=$wasCanceled", error)
+                // Full details for the first few; after that a count, so a run of identical errors can't fill the log.
+                loadErrors++
+                when {
+                    loadErrors <= 3 -> AppLog.e(TAG, "load error bytes=${loadEventInfo.bytesLoaded} cancelled=$wasCanceled", error)
+                    loadErrors % 50 == 0 -> AppLog.w(TAG, "$loadErrors load errors on this player so far; latest: ${error.javaClass.simpleName}: ${error.message}")
+                }
             }
             override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
                 videoInfo = "${format.sampleMimeType ?: "?"} ${format.width}x${format.height}"
@@ -828,6 +834,16 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun handleError(error: PlaybackException) {
         val p = player
+        (timeshift?.blockedBy ?: com.streamarc.tv.data.Diagnose.privateRedirect(error))?.let { blocked ->
+            // Retrying or switching format cannot get past a block on the network: say what is wrong straight away.
+            b.bufferBox.visibility = View.GONE
+            b.txtError.text = getString(R.string.err_network_blocked_fmt, blocked.substringAfter("→ ").trim())
+            AppLog.e(TAG, "giving up: stream server blocked by the home network ($blocked)")
+            b.txtError.visibility = View.VISIBLE
+            b.btnRetry.visibility = View.VISIBLE
+            b.btnRetry.requestFocus()
+            return
+        }
         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && p != null) {
             // Paused for longer than the provider keeps segments: rejoin at the live edge.
             Toast.makeText(this, R.string.live_window_lost, Toast.LENGTH_LONG).show()
