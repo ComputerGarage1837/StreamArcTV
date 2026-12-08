@@ -439,6 +439,7 @@ class PlayerActivity : AppCompatActivity() {
         liveBaselineMs = C.TIME_UNSET
         behindNow = false
         itemFromBytes = 0L
+        openSlackMs = -1L
 
         // Storage levels only make sense for live channels; movies and series get the biggest
         // in-memory buffer instead, since they can already be scrubbed freely.
@@ -1188,6 +1189,9 @@ class PlayerActivity : AppCompatActivity() {
         b.txtNow.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** How far behind the newest video this channel was when it opened (the provider's opening burst); -1 until known. */
+    private var openSlackMs = -1L
+
     /** "Buffering…" is for a viewer who is waiting for the picture, not for one who has paused it. */
     private fun showBuffering(p: ExoPlayer) {
         if (pendingRetry != null || player !== p) return
@@ -1241,7 +1245,15 @@ class PlayerActivity : AppCompatActivity() {
         val behindMs = behindLiveMs(p)
         val paused = !p.playWhenReady
         // With the rewind buffer, live playback sits up to the relay's headroom behind the newest byte.
-        val liveSlackMs = if (timeshift != null) TimeshiftServer.LIVE_HEADROOM_MS else 0L
+        // A provider sends the first seconds of a channel in one burst, so a channel that has only just been opened is
+        // already that far behind the newest video (19 seconds on one provider). The viewer has not rewound anything:
+        // that is where live is for them, not "0:19 behind live".
+        if (openSlackMs < 0L && timeshift != null && itemFromBytes == 0L && p.isPlaying && p.currentPosition in 3_000L..20_000L &&
+            pausedTotalMs == 0L && pausedSince == 0L && seekPendingMs == 0L) {
+            openSlackMs = behindMs.coerceAtMost(MAX_OPEN_SLACK_MS)
+            AppLog.i(TAG, "opened ${behindMs}ms behind the newest video; counting that as live")
+        }
+        val liveSlackMs = if (timeshift != null) maxOf(TimeshiftServer.LIVE_HEADROOM_MS, openSlackMs) else 0L
         behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS + liveSlackMs
         // "Live" sits a few seconds behind the newest video; the bar shows that as the live end, not as rewound.
         updateLiveBar(if (behindNow) behindMs else 0L)
@@ -1323,6 +1335,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_ZAP = "zap"
         private const val MAX_RETRIES = 4
         private const val LIVE_REBUFFER_MS = 3_000
+        private const val MAX_OPEN_SLACK_MS = 45_000L
         /** Live cushion: below the first, play at [CUSHION_SPEED]; back to normal speed at the second. */
         private const val CUSHION_LOW_MS = 5_000L
         private const val CUSHION_FULL_MS = 8_000L
