@@ -113,6 +113,8 @@ class PlayerActivity : AppCompatActivity() {
     private var guideService: com.streamarc.tv.data.Service? = null
     private var nowCheckedAt = 0L
     private var nowFetching = false
+    /** Channel whose own programme lookup has already been tried; it is never repeated for the same channel. */
+    private var nowFetchedFor: String? = null
     /** The other stream format (HLS / TS) was already tried for this channel. */
     private var triedAlternate = false
     /** Play the plain stream instead of the storage buffer (used when the buffered TS stream failed). */
@@ -1088,14 +1090,20 @@ class PlayerActivity : AppCompatActivity() {
         val list = com.streamarc.tv.data.EpgCache.guideFor(svc, s.epgChannelId, s.name)
             ?: id?.let { com.streamarc.tv.data.EpgCache.peek(svc, it) }
         if (list == null) {
+            // Look the channel up on its own, once. When the panel's per-channel listings are switched off (after
+            // too many empty answers) that lookup returns at once without remembering anything, and the follow-up
+            // call used to start the lookup again, and again: an endless loop on the screen's thread that froze
+            // the app the moment a channel with no guide entry started playing.
             val account = prefs.account(svc)
-            if (id != null && account != null && !nowFetching) {
+            if (id != null && account != null && !nowFetching && nowFetchedFor != id) {
                 nowFetching = true
+                nowFetchedFor = id
                 lifecycleScope.launch {
                     try { com.streamarc.tv.data.EpgCache.get(svc, account, id) } catch (_: Exception) {} finally { nowFetching = false }
                     if (!isDestroyed) refreshNowPlaying(force = true)
                 }
             }
+            b.txtNow.visibility = View.GONE
             return
         }
         val sec = System.currentTimeMillis() / 1000

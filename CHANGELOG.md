@@ -3,6 +3,11 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.96 — 2026-12-08
+
+### Fixed
+- The app freezing ("not responding") the moment a live or 24/7 channel started. When the provider's per-channel programme listings had been switched off (after many empty answers) and the channel had no entry in the downloaded guide, the "on now / up next" line under the title kept asking for the channel's programmes in an endless loop, which froze the screen as soon as the controls appeared. It now asks once per channel and simply leaves the line out when there is nothing to show.
+
 ## v1.0.95 — 2026-12-07
 
 ### Fixed
