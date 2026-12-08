@@ -777,7 +777,8 @@ class PlayerActivity : AppCompatActivity() {
         // land 1.5 s behind it, where the player had almost nothing buffered and stalled again and again; and skipping
         // forward while already live reopened the stream there too, throwing away the cushion it had.
         val liveStart = ts.liveStartOffset()
-        if (deltaMs > 0 && posBytes >= liveStart) {
+        // The position is an estimate, so "at live" has the same few seconds of tolerance as the LIVE badge.
+        if (deltaMs > 0 && posBytes >= liveStart - (rate * (BEHIND_THRESHOLD_MS + 1_000L)).toLong()) {
             AppLog.i(TAG, "skip +${deltaMs / 1000}s ignored: already at live")
             return
         }

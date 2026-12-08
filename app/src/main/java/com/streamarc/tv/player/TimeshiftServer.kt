@@ -97,7 +97,11 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     private var chunkLen = 0L
     private val tail = ByteArray(NEEDLE_BYTES)
     private var tailLen = 0
+    /** Guarded by [lock] once the download has started (the player thread reads it for the byte rate). */
     private val storedScan = PtsScanner()
+    private var segStartBytes = 0L
+    private var segStartAt = 0L
+    private var ptsRate = 0.0
 
     /** Own connection pool (so closing this channel cuts only its connection), sharing the threads of [baseClient]. */
     private val client = baseClient.newBuilder().connectionPool(okhttp3.ConnectionPool(1, 10, TimeUnit.SECONDS)).build()
@@ -217,6 +221,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         synchronized(lock) {
             if (firstByteAt == 0L) {
                 firstByteAt = SystemClock.elapsedRealtime()
+                segStartAt = firstByteAt
                 AppLog.i(TAG, "first video data ${firstByteAt - openedAt}ms after opening the channel")
             }
             if (reconnecting) {
@@ -229,13 +234,15 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 if (written > base) {
                     joins.add(written)
                     storedScan.reset()
+                    segStartBytes = written
+                    segStartAt = SystemClock.elapsedRealtime()
                     AppLog.i(TAG, "upstream reconnected; rewind buffer kept (${(written - base) shr 20} MB), stream continues at byte $written (join ${joins.size})")
                 }
             }
             written += n
+            storedScan.feed(b, off, n)
             lock.notifyAll()
         }
-        storedScan.feed(b, off, n)
     }
 
     /**
@@ -494,10 +501,22 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     fun baseBytes(): Long = synchronized(lock) { base }
 
     /** Average stream rate seen so far, in bytes per millisecond (0 until data arrives). */
-    fun rateBytesPerMs(): Double = synchronized(lock) {
+    fun rateBytesPerMs(): Double = synchronized(lock) { rateLocked() }
+
+    /**
+     * Bytes per millisecond of video. Measured from the video timestamps of what is stored, because bytes per second of
+     * wall clock is wrong whenever the provider stalls, bursts or resends: after a 30 s stall it made ten seconds
+     * behind live read as half a minute and shrank the cushion that "live" starts with. Wall clock is only the
+     * fallback until a few seconds of timestamps have been seen. Call with [lock] held.
+     */
+    private fun rateLocked(): Double {
         if (written == 0L || firstByteAt == 0L) return 0.0
-        val elapsed = (SystemClock.elapsedRealtime() - firstByteAt).coerceAtLeast(1L)
-        written.toDouble() / elapsed
+        val now = SystemClock.elapsedRealtime()
+        val contentMs = if (storedScan.firstPts >= 0) (storedScan.maxPts - storedScan.firstPts) / 90 else 0L
+        // A clock that jumps inside one connection would make the span meaningless: only trust a plausible one.
+        if (contentMs >= 3_000L && contentMs <= (now - segStartAt) * 3 + 60_000L) ptsRate = (written - segStartBytes).toDouble() / contentMs
+        if (ptsRate > 0.0) return ptsRate
+        return written.toDouble() / (now - firstByteAt).coerceAtLeast(1L)
     }
 
     /**
@@ -518,8 +537,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
      * Never before the newest join, so going live right after the provider restarted doesn't start in the old data.
      */
     fun liveStartOffset(): Long = synchronized(lock) {
-        val rate = if (written == 0L || firstByteAt == 0L) 0.0
-            else written.toDouble() / (SystemClock.elapsedRealtime() - firstByteAt).coerceAtLeast(1L)
+        val rate = rateLocked()
         val headroom = maxOf(LIVE_HEADROOM, (rate * LIVE_HEADROOM_MS).toLong())
         (written - headroom).coerceAtLeast(joins.lastOrNull() ?: base).coerceAtLeast(base)
     }
