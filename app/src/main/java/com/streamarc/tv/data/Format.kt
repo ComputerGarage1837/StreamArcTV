@@ -34,9 +34,26 @@ object Format {
     /** "S01E05" style episode code. */
     fun se(season: Int, episode: Int): String = "S%02dE%02d".format(season, episode)
 
-    fun time(epochSeconds: Long): String = fmt("h:mm a").format(Date(epochSeconds * 1000L))
-    fun timeMs(epochMs: Long): String = fmt("h:mm a").format(Date(epochMs))
-    fun dayMs(epochMs: Long): String = fmt("EEE MMM d").format(Date(epochMs))
+    // The guide formats two times for every programme cell on every frame it draws. Building a formatter (and looking
+    // its time zone up) for each one took longer than the frame itself, so the two used for drawing are kept, and
+    // rebuilt only when the zone or language changes.
+    private var keptFor = ""
+    private var keptTime: SimpleDateFormat? = null
+    private var keptDay: SimpleDateFormat? = null
+    private val keptDate = Date()
+
+    private fun kept(day: Boolean, epochMs: Long): String = synchronized(keptDate) {
+        val key = "${zoneId()}|${TimeZone.getDefault().id}|${Locale.getDefault()}"
+        if (key != keptFor || keptTime == null) {
+            keptTime = fmt("h:mm a"); keptDay = fmt("EEE MMM d"); keptFor = key
+        }
+        keptDate.time = epochMs
+        (if (day) keptDay else keptTime)!!.format(keptDate)
+    }
+
+    fun time(epochSeconds: Long): String = kept(false, epochSeconds * 1000L)
+    fun timeMs(epochMs: Long): String = kept(false, epochMs)
+    fun dayMs(epochMs: Long): String = kept(true, epochMs)
 
     fun timeRange(start: Long, end: Long): String = "${time(start)} – ${time(end)}"
 

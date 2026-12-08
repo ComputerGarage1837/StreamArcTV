@@ -78,6 +78,7 @@ class BrowseActivity : AppCompatActivity() {
     /** Small live preview in the guide panel. */
     private var preview: androidx.media3.exoplayer.ExoPlayer? = null
     private var previewStream: Stream? = null
+    private var pendingDetails: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,10 +131,20 @@ class BrowseActivity : AppCompatActivity() {
             b.btnRefreshGuide.setOnClickListener { askGuideRefresh() }
             b.epgGrid.listener = object : EpgGridView.Listener {
                 override fun onFocusChanged(channel: Stream, programme: EpgProgramme?) {
-                    showChannelDetails(channel, channel.streamId?.let { EpgCache.peek(service, it) }, programme)
-                    // "OK again for full screen" is only true while the highlighted channel is the one previewing.
-                    val previewing = preview != null && previewStream?.streamId != null && previewStream?.streamId == channel.streamId
-                    b.txtPreviewHint.visibility = if (previewing) View.VISIBLE else View.GONE
+                    // Filling the panel above the grid (logo, title, description) lays that panel out again; doing it
+                    // for every row passed while scrolling made each step slower than a frame. It follows the
+                    // highlight a moment after it settles instead.
+                    pendingDetails?.let { b.epgGrid.removeCallbacks(it) }
+                    val r = Runnable {
+                        pendingDetails = null
+                        if (isDestroyed) return@Runnable
+                        showChannelDetails(channel, channel.streamId?.let { EpgCache.peek(service, it) }, programme)
+                        // "OK again for full screen" is only true while the highlighted channel is the one previewing.
+                        val previewing = preview != null && previewStream?.streamId != null && previewStream?.streamId == channel.streamId
+                        b.txtPreviewHint.visibility = if (previewing) View.VISIBLE else View.GONE
+                    }
+                    pendingDetails = r
+                    b.epgGrid.postDelayed(r, 70L)
                 }
                 override fun onChannelClick(channel: Stream) {
                     if (previewStream?.streamId != null && previewStream?.streamId == channel.streamId) play(channel)
@@ -224,6 +235,7 @@ class BrowseActivity : AppCompatActivity() {
 
     private fun releasePreview() {
         b.previewPlayer.player = null
+        if (preview != null) com.streamarc.tv.player.TimeshiftServer.noteOtherStreamClosed()
         preview?.release()
         preview = null
         b.previewPlayer.visibility = View.GONE

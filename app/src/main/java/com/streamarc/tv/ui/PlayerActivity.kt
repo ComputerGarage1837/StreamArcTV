@@ -131,7 +131,10 @@ class PlayerActivity : AppCompatActivity() {
     private val ticker = object : Runnable {
         override fun run() {
             updateStatus()
-            handler.postDelayed(this, 250)
+            // Four times a second only while there is something on screen to keep current.
+            val p = player
+            val busy = p == null || p.playbackState == Player.STATE_BUFFERING || pv.isControllerFullyVisible || b.bufferBox.visibility == View.VISIBLE
+            handler.postDelayed(this, if (busy) 250L else 1000L)
         }
     }
 
@@ -168,7 +171,12 @@ class PlayerActivity : AppCompatActivity() {
             androidx.media3.ui.PlayerView.ControllerVisibilityListener { visibility ->
                 b.topInfo.visibility = visibility
                 b.txtLiveStatus.visibility = if (isLive) visibility else View.GONE
-                if (visibility == View.VISIBLE) refreshNowPlaying(force = true)
+                if (visibility == View.VISIBLE) {
+                    refreshNowPlaying(force = true)
+                    // The status line is only refreshed once a second while hidden: bring it up to date now.
+                    handler.removeCallbacks(ticker)
+                    if (onScreen) handler.post(ticker)
+                }
             }
         )
         b.txtLiveStatus.visibility = View.GONE
@@ -431,6 +439,7 @@ class PlayerActivity : AppCompatActivity() {
         liveBaselineMs = C.TIME_UNSET
         behindNow = false
         itemFromBytes = 0L
+        openSlackMs = -1L
 
         // Storage levels only make sense for live channels; movies and series get the biggest
         // in-memory buffer instead, since they can already be scrubbed freely.
@@ -480,7 +489,9 @@ class PlayerActivity : AppCompatActivity() {
         // A quarter of the app's memory at most: half left no room for the catalogue and guide on 224 MB boxes.
         val heapCap = (Runtime.getRuntime().maxMemory() / 4).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(level.minBufferMs, level.maxBufferMs, level.playbackMs, level.rebufferMs)
+            // After a stall on a live channel, wait for a few seconds of video before carrying on: resuming with one
+            // second in hand ran dry again at once, one stall turning into a string of them.
+            .setBufferDurationsMs(level.minBufferMs, level.maxBufferMs, level.playbackMs, if (isLive) LIVE_REBUFFER_MS else level.rebufferMs)
             .setTargetBufferBytes(level.bytes.coerceAtMost(heapCap))
             // The byte figure is a hard memory ceiling. (With time "prioritised", ExoPlayer ignored it until the minimum
             // buffer time was reached: 3 minutes for movies, which on a 224 MB box ran the app out of memory, and when
@@ -571,8 +582,7 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 AppLog.i(TAG, "state=${stateName(playbackState)} playWhenReady=${p.playWhenReady} pos=${p.currentPosition} buffered=${p.totalBufferedDuration}ms")
-                b.bufferBox.visibility =
-                    if (playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                showBuffering(p)
                 if (playbackState == Player.STATE_BUFFERING) bufferingSince = SystemClock.elapsedRealtime()
                 if (playbackState == Player.STATE_ENDED && continueAfterProviderRestart()) return
                 if (playbackState == Player.STATE_ENDED) {
@@ -600,6 +610,7 @@ class PlayerActivity : AppCompatActivity() {
                 AppLog.i(TAG, "playWhenReady=$playWhenReady reason=$reason (1 user, 2 focus loss, 3 becoming noisy, 4 remote, 5 end of item, 6 suppressed)")
                 SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > 30_000L) { lastHealthAt = t; logHealth() } }
                 if (!playWhenReady && pausedSince == 0L) pausedSince = SystemClock.elapsedRealtime()
+                showBuffering(p)
                 updateStatus()
             }
 
@@ -777,7 +788,8 @@ class PlayerActivity : AppCompatActivity() {
         // land 1.5 s behind it, where the player had almost nothing buffered and stalled again and again; and skipping
         // forward while already live reopened the stream there too, throwing away the cushion it had.
         val liveStart = ts.liveStartOffset()
-        if (deltaMs > 0 && posBytes >= liveStart) {
+        // The position is an estimate, so "at live" has the same few seconds of tolerance as the LIVE badge.
+        if (deltaMs > 0 && posBytes >= liveStart - (rate * (BEHIND_THRESHOLD_MS + 1_000L)).toLong()) {
             AppLog.i(TAG, "skip +${deltaMs / 1000}s ignored: already at live")
             return
         }
@@ -847,6 +859,18 @@ class PlayerActivity : AppCompatActivity() {
             b.bufferBox.visibility = View.GONE
             b.txtError.text = getString(R.string.err_network_blocked_fmt, blocked.substringAfter("→ ").trim())
             AppLog.e(TAG, "giving up: stream server blocked by the home network ($blocked)")
+            b.txtError.visibility = View.VISIBLE
+            b.btnRetry.visibility = View.VISIBLE
+            b.btnRetry.requestFocus()
+            return
+        }
+        timeshift?.takeIf { it.neverAnswered }?.let { ts ->
+            // The channel never started. When the stream server answered with an error the other format may still work;
+            // when it did not answer at all, more attempts only keep the viewer waiting.
+            if (!ts.unreachable && isLive && tryAlternateFormat(error)) return
+            b.bufferBox.visibility = View.GONE
+            b.txtError.text = getString(R.string.err_channel_no_answer)
+            AppLog.e(TAG, "giving up: the provider is not sending this channel | network=${com.streamarc.tv.data.Diagnose.describeNetwork(this)}")
             b.txtError.visibility = View.VISIBLE
             b.btnRetry.visibility = View.VISIBLE
             b.btnRetry.requestFocus()
@@ -1165,8 +1189,41 @@ class PlayerActivity : AppCompatActivity() {
         b.txtNow.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** How far behind the newest video this channel was when it opened (the provider's opening burst); -1 until known. */
+    private var openSlackMs = -1L
+
+    /** "Buffering…" is for a viewer who is waiting for the picture, not for one who has paused it. */
+    private fun showBuffering(p: ExoPlayer) {
+        if (pendingRetry != null || player !== p) return
+        b.bufferBox.visibility = if (p.playbackState == Player.STATE_BUFFERING && p.playWhenReady) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * A channel that has just been opened plays only two or three seconds behind the newest video, so any hiccup in
+     * the provider's delivery showed as "Buffering". While the player holds less than a few seconds, play 3% slow
+     * (the sound keeps its pitch) until a cushion has built up, then carry on at normal speed. A viewer who is paused
+     * or rewound has plenty buffered and is never slowed.
+     */
+    private fun tuneLiveSpeed(p: ExoPlayer) {
+        if (timeshift == null || p.playbackState != Player.STATE_READY || !p.playWhenReady) return
+        // Providers send the first seconds of a channel in a burst: let that arrive before judging the cushion.
+        if (p.currentPosition < 2_000L && p.playbackParameters.speed == 1f) return
+        val buffered = p.totalBufferedDuration
+        val speed = p.playbackParameters.speed
+        val want = when {
+            buffered < CUSHION_LOW_MS -> CUSHION_SPEED
+            buffered >= CUSHION_FULL_MS -> 1f
+            else -> speed
+        }
+        if (want != speed) {
+            AppLog.i(TAG, "live cushion ${buffered}ms: playing at ${want}x")
+            p.setPlaybackSpeed(want)
+        }
+    }
+
     private fun updateStatus() {
         val p = player ?: return
+        if (isLive) tuneLiveSpeed(p)
         refreshNowPlaying()
         SystemClock.elapsedRealtime().let { t -> if (t - lastHealthAt > HEALTH_EVERY_MS) { lastHealthAt = t; logHealth() } }
         if (!isLive) saveProgress()
@@ -1188,7 +1245,15 @@ class PlayerActivity : AppCompatActivity() {
         val behindMs = behindLiveMs(p)
         val paused = !p.playWhenReady
         // With the rewind buffer, live playback sits up to the relay's headroom behind the newest byte.
-        val liveSlackMs = if (timeshift != null) TimeshiftServer.LIVE_HEADROOM_MS else 0L
+        // A provider sends the first seconds of a channel in one burst, so a channel that has only just been opened is
+        // already that far behind the newest video (19 seconds on one provider). The viewer has not rewound anything:
+        // that is where live is for them, not "0:19 behind live".
+        if (openSlackMs < 0L && timeshift != null && itemFromBytes == 0L && p.isPlaying && p.currentPosition in 3_000L..20_000L &&
+            pausedTotalMs == 0L && pausedSince == 0L && seekPendingMs == 0L) {
+            openSlackMs = behindMs.coerceAtMost(MAX_OPEN_SLACK_MS)
+            AppLog.i(TAG, "opened ${behindMs}ms behind the newest video; counting that as live")
+        }
+        val liveSlackMs = if (timeshift != null) maxOf(TimeshiftServer.LIVE_HEADROOM_MS, openSlackMs) else 0L
         behindNow = paused || behindMs >= BEHIND_THRESHOLD_MS + liveSlackMs
         // "Live" sits a few seconds behind the newest video; the bar shows that as the live end, not as rewound.
         updateLiveBar(if (behindNow) behindMs else 0L)
@@ -1205,17 +1270,25 @@ class PlayerActivity : AppCompatActivity() {
      * skip and a live stream has no length, so they showed a meaningless time and "00:00". With the rewind buffer a
      * bar of our own shows instead how much is stored (on the left, as time before live) and where playback is in it.
      */
+    private val timeRowView: View? by lazy { pv.findViewById(R.id.timeRow) }
+    private val liveRowView: View? by lazy { pv.findViewById(R.id.liveRow) }
+    private val liveBackView: android.widget.TextView? by lazy { pv.findViewById(R.id.txtLiveBack) }
+    private val liveProgressView: android.widget.ProgressBar? by lazy { pv.findViewById(R.id.liveProgress) }
+
     private fun updateLiveBar(behindMs: Long) {
-        val timeRow = pv.findViewById<View>(R.id.timeRow) ?: return
-        val liveRow = pv.findViewById<View>(R.id.liveRow) ?: return
-        timeRow.visibility = View.GONE
+        val timeRow = timeRowView ?: return
+        val liveRow = liveRowView ?: return
+        if (timeRow.visibility != View.GONE) timeRow.visibility = View.GONE
+        // Nothing to draw while the controls are hidden.
+        if (!pv.isControllerFullyVisible) return
         val ts = timeshift
         val rate = ts?.rateBytesPerMs() ?: 0.0
         if (ts == null || rate <= 0.0) { liveRow.visibility = View.GONE; return }
         liveRow.visibility = View.VISIBLE
         val storedMs = ((ts.writtenBytes() - ts.baseBytes()) / rate).toLong().coerceAtLeast(1L)
-        pv.findViewById<android.widget.TextView>(R.id.txtLiveBack).text = getString(R.string.live_bar_back_fmt, clock(storedMs))
-        pv.findViewById<android.widget.ProgressBar>(R.id.liveProgress).progress =
+        val back = getString(R.string.live_bar_back_fmt, clock(storedMs))
+        if (liveBackView?.text?.toString() != back) liveBackView?.text = back
+        liveProgressView?.progress =
             (1000 - behindMs.coerceIn(0L, storedMs) * 1000 / storedMs).toInt()
     }
 
@@ -1261,6 +1334,12 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_KEY = "key"
         private const val EXTRA_ZAP = "zap"
         private const val MAX_RETRIES = 4
+        private const val LIVE_REBUFFER_MS = 3_000
+        private const val MAX_OPEN_SLACK_MS = 45_000L
+        /** Live cushion: below the first, play at [CUSHION_SPEED]; back to normal speed at the second. */
+        private const val CUSHION_LOW_MS = 5_000L
+        private const val CUSHION_FULL_MS = 8_000L
+        private const val CUSHION_SPEED = 0.97f
         private const val BEHIND_THRESHOLD_MS = 2_000L
         private const val SEEK_STEP_MS = 10_000L
         /** How long after the last skip press the rewind buffer jumps (presses before that are added together). */

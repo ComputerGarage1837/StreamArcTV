@@ -103,6 +103,30 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     private val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCBD5E1.toInt(); textSize = 12 * d }
     private val placeholder: Drawable? = context.getDrawable(com.streamarc.tv.R.drawable.ic_placeholder)
 
+    // Drawing a frame used to trim every visible title to its cell, format two clock times per cell and allocate a
+    // rectangle per cell, every frame: 35 to 50 ms a frame on a TV box, three times what a smooth scroll allows. The
+    // trimmed texts are remembered (they only change when a cell's width does) and the scratch objects are reused.
+    private val drawRect = RectF()
+    private val logoRect = RectF()
+    private val markerPath = android.graphics.Path()
+    private val fitted = object : LinkedHashMap<String, CharSequence>(512, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CharSequence>?) = size > 600
+    }
+    private val names = object : LinkedHashMap<String, Pair<CharSequence, CharSequence?>>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<CharSequence, CharSequence?>>?) = size > 300
+    }
+    private var fittedZone = ""
+
+    private fun fit(text: String, paint: TextPaint, avail: Float): CharSequence {
+        val key = "$text\u0000${avail.toInt()}\u0000${paint.textSize.toInt()}"
+        return fitted[key] ?: TextUtils.ellipsize(text, paint, avail, TextUtils.TruncateAt.END).also { fitted[key] = it }
+    }
+
+    private fun fitTimes(start: Long, end: Long, paint: TextPaint, avail: Float): CharSequence {
+        val key = "\u0001$start|$end|${avail.toInt()}"
+        return fitted[key] ?: TextUtils.ellipsize(Format.timeRange(start, end), paint, avail, TextUtils.TruncateAt.END).also { fitted[key] = it }
+    }
+
     private val ticker = object : Runnable {
         override fun run() { rollWindow(); invalidate(); postDelayed(this, 60_000) }
     }
@@ -251,6 +275,8 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     // ---- Drawing -------------------------------------------------------
 
     override fun onDraw(c: Canvas) {
+        // Times are remembered as text: forget them when the time zone setting changes.
+        Format.zoneId().let { z -> if (z != fittedZone) { fittedZone = z; fitted.clear() } }
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         val now = System.currentTimeMillis() / 1000
         val firstRow = max(0, (scrollY / rowH).toInt())
@@ -271,7 +297,7 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
                 val x1 = xFor(max(p.start, windowStart)) + gap / 2
                 val x2 = xFor(min(p.end, windowEnd)) - gap / 2
                 if (x2 < channelColW || x1 > width) continue
-                val rect = RectF(x1, top + gap, x2, top + rowH - gap)
+                val rect = drawRect.apply { set(x1, top + gap, x2, top + rowH - gap) }
                 val isFocusedCell = focused && focusTime >= p.start && focusTime < p.end
                 val paint = when {
                     isFocusedCell -> cellFocusPaint
@@ -287,10 +313,10 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
                 if (avail > 20 * d) {
                     val tp = if (isFocusedCell) titleFocusPaint else titlePaint
                     val sp = if (isFocusedCell) subFocusPaint else subPaint
-                    val title = TextUtils.ellipsize(p.title, tp, avail, TextUtils.TruncateAt.END)
+                    val title = fit(p.title, tp, avail)
                     c.drawText(title, 0, title.length, textLeft, top + rowH / 2 - 2 * d, tp)
                     if (p.title.isNotBlank() && p.end > p.start && p.end - p.start < 24 * 3600) {
-                        val sub = TextUtils.ellipsize(Format.timeRange(p.start, p.end), sp, avail, TextUtils.TruncateAt.END)
+                        val sub = fitTimes(p.start, p.end, sp, avail)
                         c.drawText(sub, 0, sub.length, textLeft, top + rowH / 2 + 13 * d, sp)
                     }
                 }
@@ -319,7 +345,8 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         }
         if (now in windowStart..windowEnd) {
             val nx = xFor(now)
-            val path = android.graphics.Path().apply {
+            val path = markerPath.apply {
+                rewind()
                 moveTo(nx - 7 * d, headerH - 9 * d); lineTo(nx + 7 * d, headerH - 9 * d); lineTo(nx, headerH); close()
             }
             c.drawPath(path, markerPaint)
@@ -342,7 +369,7 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             if (bmp != null) {
                 val scale = min(logoW / bmp.width, logoH / bmp.height)
                 val w = bmp.width * scale; val h = bmp.height * scale
-                c.drawBitmap(bmp, null, RectF(lx + (logoW - w) / 2, ly + (logoH - h) / 2, lx + (logoW - w) / 2 + w, ly + (logoH - h) / 2 + h), null)
+                c.drawBitmap(bmp, null, logoRect.apply { set(lx + (logoW - w) / 2, ly + (logoH - h) / 2, lx + (logoW - w) / 2 + w, ly + (logoH - h) / 2 + h) }, null)
             } else {
                 placeholder?.setBounds(lx.toInt(), ly.toInt(), (lx + logoW).toInt(), (ly + logoH).toInt())
                 placeholder?.draw(c)
@@ -351,7 +378,8 @@ class EpgGridView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             val nameAvail = channelColW - lx - logoW - (if (narrow) 10 else 16) * d
             channelPaint.textSize = (if (narrow) 11.5f else 13f) * d
             val nx = lx + logoW + (if (narrow) 5 else 8) * d
-            val lines = wrapName(name, nameAvail)
+            val nameKey = "$name\u0000${nameAvail.toInt()}"
+            val lines = names[nameKey] ?: wrapName(name, nameAvail).also { names[nameKey] = it }
             if (lines.second == null) {
                 c.drawText(lines.first, 0, lines.first.length, nx, top + rowH / 2 + 5 * d, channelPaint)
             } else {

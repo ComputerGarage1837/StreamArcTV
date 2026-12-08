@@ -3,6 +3,20 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.0.99 — 2026-12-08
+
+### Fixed
+- Short "Buffering" pauses when watching a channel right at live. A newly opened channel plays only two or three seconds behind the newest video, so any hiccup in the provider's delivery stopped the picture. For the first few minutes the player now plays very slightly slow (about 3%, with the sound at its normal pitch) until it has several seconds in hand, then carries on at normal speed.
+- One stall turning into a string of them. After a stall the player carried on with a single second in hand and ran dry again at once; it now waits for about three seconds of video first.
+- The TV guide scrolling in jerks. Every step took two to three times as long to draw as a smooth scroll allows; moving through the channels is now much smoother. The panel above the grid follows the highlight a moment after it stops moving.
+- A channel that is down at the provider leaving the screen on "Buffering" for minutes. If a channel does not answer at all, the player now says so after about 15 seconds, with a Retry button, instead of trying for a minute and a half and then starting over several times.
+- "Buffering…" showing over the picture while a channel was paused.
+- A channel that had only just been opened reading "0:19 behind live" on providers that send the first seconds of a channel in one burst. Nothing had been rewound; it now reads LIVE.
+- Opening a channel full screen from the guide's preview could be refused on accounts that allow one connection, because the preview had only just let go of it. The player now gives the provider a moment first.
+- The "behind live" time reading far too high after a channel had stalled or been restarted by the provider (ten seconds behind could show as half a minute), which also left too small a cushion when going back to live. The player now measures this from the video itself instead of from how fast data happened to arrive.
+- Skip forward while already live sometimes restarting the stream instead of being ignored, once a channel had been playing for a while.
+- Plugging in or unplugging a USB or wireless keyboard, mouse or remote receiver while a channel was playing restarted the player, which threw away the rewind buffer and jumped back to live. The player (and multi-view) now carry on untouched.
+
 ## v1.0.98 — 2026-12-08
 
 ### Fixed
