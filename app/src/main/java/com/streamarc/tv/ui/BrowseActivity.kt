@@ -224,6 +224,7 @@ class BrowseActivity : AppCompatActivity() {
 
     private fun releasePreview() {
         b.previewPlayer.player = null
+        if (preview != null) com.streamarc.tv.player.TimeshiftServer.noteOtherStreamClosed()
         preview?.release()
         preview = null
         b.previewPlayer.visibility = View.GONE

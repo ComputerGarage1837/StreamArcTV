@@ -411,5 +411,6 @@
     <string name="log_saved_not_sent_fmt">Couldn\'t send the log to support (check the internet). It was saved to:\n%1$s</string>
     <string name="log_send_failed">Couldn\'t send or save the log.</string>
     <string name="retrying_when_back">This screen will try again by itself as soon as the connection is back.</string>
+    <string name="err_channel_no_answer">This channel is not answering right now. It is most likely down at the provider: try again in a little while, or choose another channel.</string>
     <string name="err_network_blocked_fmt">Your internet connection is blocking this channel\'s video server: your router or DNS filter is sending it to %1$s instead of the real server. Turn off the router\'s web or threat filtering for this box (on eero routers: eero Plus / Secure, "Block threats"), or set the box\'s DNS to 1.1.1.1.</string>
 </resources>

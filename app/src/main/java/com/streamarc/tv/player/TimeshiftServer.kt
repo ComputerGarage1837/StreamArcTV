@@ -91,6 +91,12 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     @Volatile private var endedAtJoin = -1L
     /** Set when the home network is blocking the stream server ("host → private address"); see [Diagnose.privateRedirect]. */
     @Volatile var blockedBy: String? = null; private set
+    /**
+     * Set when the relay gave up because the provider never sent this channel at all. [unreachable] is true when not
+     * even an HTTP answer came back (the stream server is down or does not exist), false when it answered with an error.
+     */
+    @Volatile var neverAnswered = false; private set
+    @Volatile var unreachable = false; private set
     private var reconnecting = false
     // Download thread only.
     private var outFile: RandomAccessFile? = null
@@ -105,6 +111,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
 
     /** Own connection pool (so closing this channel cuts only its connection), sharing the threads of [baseClient]. */
     private val client = baseClient.newBuilder().connectionPool(okhttp3.ConnectionPool(1, 10, TimeUnit.SECONDS)).build()
+    private val firstClient = client.newBuilder().connectTimeout(8, TimeUnit.SECONDS).build()
 
     private val openedAt = SystemClock.elapsedRealtime()
     /** The relay that was most recent when this one opened; its hang-up is awaited before connecting. */
@@ -133,18 +140,26 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 AppLog.i(TAG, "waited ${SystemClock.elapsedRealtime() - waitStart}ms for the previous channel to hang up")
             }
         }
+        // A preview (or any other stream of ours) that was closed a moment ago: give the provider a moment to notice,
+        // or an account that allows one connection refuses this one.
+        val sinceOther = SystemClock.elapsedRealtime() - otherStreamClosedAt
+        if (otherStreamClosedAt != 0L && sinceOther in 0 until SETTLE_MS) {
+            try { Thread.sleep(SETTLE_MS - sinceOther) } catch (_: InterruptedException) {}
+        }
         var attempt = 0
         var connections = 0
+        var httpAnswer = false
         var lastFailure = 0L
         var resume: Resume? = null
         val buf = ByteArray(64 * 1024)
         while (!closed) {
             try {
                 val req = Request.Builder().url(upstream).header("User-Agent", XtreamApi.USER_AGENT).header("Connection", "close").build()
-                val c = client.newCall(req).also { call = it }
+                // Until the channel has connected once, do not wait long for a server that is not there.
+                val c = (if (connections == 0) firstClient else client).newCall(req).also { call = it }
                 val connectStart = SystemClock.elapsedRealtime()
                 c.execute().use { resp ->
-                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    if (!resp.isSuccessful) { httpAnswer = true; throw IOException("HTTP ${resp.code}") }
                     if (connections++ == 0)
                         AppLog.i(TAG, "provider answered HTTP ${resp.code} in ${SystemClock.elapsedRealtime() - connectStart}ms" +
                             "${if (resp.request.url.host != req.url.host) " (redirected to ${resp.request.url.host})" else ""}")
@@ -178,6 +193,17 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                     // blocking it). Retrying for 90 seconds cannot help; say so now.
                     blockedBy = blocked
                     AppLog.e(TAG, "the home network is blocking the stream server ($blocked); giving up")
+                    failed = true
+                    synchronized(lock) { lock.notifyAll() }
+                    break
+                }
+                if (connections == 0 && now - openedAt > FIRST_GIVE_UP_MS) {
+                    // Never connected: the channel is down at the provider. Retrying for 90 seconds (and then again
+                    // from the screen) kept the viewer on "Buffering" for minutes before any message appeared.
+                    AppLog.e(TAG, "the provider never sent this channel (${(now - openedAt) / 1000}s, $attempt attempts, " +
+                        "${if (httpAnswer) "it answered with an error" else "no answer from the stream server"}); giving up")
+                    unreachable = !httpAnswer
+                    neverAnswered = true
                     failed = true
                     synchronized(lock) { lock.notifyAll() }
                     break
@@ -568,6 +594,9 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024   // keep at least 1 GB free
         private const val MAX_TOTAL_BYTES = 8L * 1024 * 1024 * 1024  // hard ceiling per channel
         private const val GIVE_UP_MS = 90_000L
+        /** How long a channel that has never connected is tried for before it is reported as not answering. */
+        private const val FIRST_GIVE_UP_MS = 15_000L
+        private const val SETTLE_MS = 300L
         private const val LIVE_HEADROOM = 512L * 1024
         /** How far behind the newest data "live" playback starts; the player counts anything within it as live. */
         const val LIVE_HEADROOM_MS = 10_000L
@@ -581,6 +610,11 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
 
         /** Counts down when the most recent relay has hung up on the provider; the next relay waits for it. */
         @Volatile private var lastHangUp: java.util.concurrent.CountDownLatch? = null
+
+        @Volatile private var otherStreamClosedAt = 0L
+
+        /** Call when another stream of this account (the guide's preview) has just been closed. */
+        fun noteOtherStreamClosed() { otherStreamClosedAt = SystemClock.elapsedRealtime() }
 
         /** Folders of relays that are open in this process; [cleanup] leaves them alone. */
         private val active: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
