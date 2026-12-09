@@ -23,6 +23,7 @@ version is shown to users inside the app when an update is available.
 ### Changed
 - Back on the remote while the player's controls are showing now puts the controls away; a second press leaves the player. This applies to live channels as well as films and episodes.
 - Films and episodes use a slightly smaller buffer on boxes with 2 GB of memory or less, to leave more room during 4K playback.
+
 ## v1.1.0 — 2026-12-09
 
 ### Fixed
