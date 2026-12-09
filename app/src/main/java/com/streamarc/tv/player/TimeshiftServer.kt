@@ -86,6 +86,13 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
      * so a viewer who is paused or behind live keeps their place and their rewind buffer.
      */
     private val joins = ArrayList<Long>()
+    /**
+     * Chunk files that have dropped out of the window, kept for reuse (oldest first). Once the buffer is full, deleting
+     * an 8 MB file and creating a new one every few seconds makes the box's storage free and reallocate space
+     * non-stop, alongside the continuous writing. Boxes restarted themselves 20 to 40 minutes into exactly that phase,
+     * with normal temperature and memory. Full buffers now overwrite their old files in place instead.
+     */
+    private val spare = ArrayDeque<File>()
     private var readerSeq = 0
     /** Where the most recent reader was ended because it reached a join; -1 when it wasn't. */
     @Volatile private var endedAtJoin = -1L
@@ -227,6 +234,10 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         if (outFile == null || chunkLen >= CHUNK_BYTES) {
             outFile?.close()
             val chunk = Chunk(written, File(dir, "c${written}.ts"), SystemClock.elapsedRealtime())
+            // Reuse the file that left the window longest ago (kept back a chunk's time, so no reader is still on it).
+            // Opening it "rw" overwrites in place without truncating; readers never read past a chunk's own end.
+            val reuse = synchronized(lock) { if (spare.size >= 2) spare.removeFirst() else null }
+            if (reuse != null && !reuse.renameTo(chunk.file)) reuse.delete()
             outFile = RandomAccessFile(chunk.file, "rw")
             chunkLen = 0
             synchronized(lock) { chunks.add(chunk) }
@@ -412,7 +423,8 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 val low = freeBytes() < MIN_FREE_BYTES || total > maxTotal
                 if (!stale && !low) break
                 chunks.removeAt(0)
-                oldest.file.delete()
+                // Keep it for reuse unless storage itself is short, which needs the space back now.
+                if (low || spare.size >= MAX_SPARE) oldest.file.delete() else spare.addLast(oldest.file)
                 base = next.start
                 joins.removeAll { it <= base }
             }
@@ -591,6 +603,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val TAG = "Timeshift"
         private const val DIR = "timeshift"
         private const val CHUNK_BYTES = 8L * 1024 * 1024
+        private const val MAX_SPARE = 3
         private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024   // keep at least 1 GB free
         private const val MAX_TOTAL_BYTES = 8L * 1024 * 1024 * 1024  // hard ceiling per channel
         private const val GIVE_UP_MS = 90_000L
