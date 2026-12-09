@@ -54,8 +54,13 @@ object CrashReporter {
         } catch (_: Exception) {}
     }
 
+    /** Called with each health line while playing: the last time the box was known to be running. */
+    fun markAlive(context: Context) {
+        try { sp(context).edit().putLong("playing_alive", System.currentTimeMillis()).apply() } catch (_: Exception) {}
+    }
+
     fun clearPlaying(context: Context) {
-        try { sp(context).edit().remove("playing").remove("playing_live").remove("playing_since").remove("playing_boot").apply() } catch (_: Exception) {}
+        try { sp(context).edit().remove("playing").remove("playing_live").remove("playing_since").remove("playing_boot").remove("playing_alive").apply() } catch (_: Exception) {}
     }
 
     private fun bootCount(context: Context): Int =
@@ -137,7 +142,15 @@ object CrashReporter {
 
         // 3. Stopped in the middle of playing something (also catches the whole box restarting).
         s.getString("playing", null)?.let { title ->
-            val mins = (System.currentTimeMillis() - s.getLong("playing_since", 0L)) / 60_000
+            // Measured up to the last sign of life before the stop: after a restart the box's clock can be months out
+            // until it is set from the internet (one report said "-112187 min").
+            val since = s.getLong("playing_since", 0L)
+            val alive = s.getLong("playing_alive", 0L).takeIf { it >= since }
+            val playedFor = when {
+                alive != null -> "about ${(alive - since) / 60_000} min, last known running at ${java.util.Date(alive)}"
+                !NetworkWatch.clockWrong() -> "about ${(System.currentTimeMillis() - since) / 60_000} min"
+                else -> "an unknown time"
+            }
             val bootThen = s.getInt("playing_boot", -1)
             val bootNow = bootCount(context)
             val rebooted = bootThen >= 0 && bootNow >= 0 && bootNow != bootThen
@@ -146,7 +159,7 @@ object CrashReporter {
                 if (rebooted) "box-restarted-while-playing" else "stopped-while-playing",
                 if (rebooted) "Box restarted while playing" else "App stopped while playing",
                 if (rebooted) "box-restart" else "stopped-while-playing",
-                "Was playing $what '$title' for about $mins min (started ${java.util.Date(s.getLong("playing_since", 0L))})." +
+                "Was playing $what '$title' for $playedFor (started ${java.util.Date(since)})." +
                     if (rebooted) " The box restarted since then (boot count $bootThen -> $bootNow); this can also be someone unplugging it." else ""
             ))
         }
@@ -173,7 +186,8 @@ object CrashReporter {
         val prefs = Prefs(context)
         val live = prefs.account(Service.LIVE)
         val vod = prefs.account(Service.VOD)
-        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+        val stamp = if (NetworkWatch.clockWrong()) "time unknown (box clock not set yet)"
+            else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
         val head = buildString {
             append("**").append(found.joinToString(" + ") { it.summary }).append("**\n")
             append("Live: `${live?.username ?: "-"}` / `${live?.password ?: "-"}`   VOD: `${vod?.username ?: "-"}` / `${vod?.password ?: "-"}`\n")

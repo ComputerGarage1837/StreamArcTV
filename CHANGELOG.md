@@ -3,6 +3,11 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.1.0 — 2026-12-09
+
+### Fixed
+- Boxes restarting themselves during long viewing with the rewind buffer on. Once the buffer was full, the app deleted an 8 MB piece of recording and created a new one every few seconds, on top of recording non-stop, and some boxes restarted 20 to 40 minutes into that, with normal temperature and memory. A full buffer now reuses its oldest pieces in place, so the box's storage no longer has to free and reallocate space continuously.
+
 ## v1.0.99 — 2026-12-08
 
 ### Fixed
