@@ -120,7 +120,7 @@ class VodHomeActivity : AppCompatActivity() {
 
         b.listRows.layoutManager = LinearLayoutManager(this)
         b.listRows.adapter = rowsAdapter
-        b.listRows.setHasFixedSize(false)
+        b.listRows.setHasFixedSize(true)
         applyNavLayout()
         render()
         load()
@@ -144,6 +144,7 @@ class VodHomeActivity : AppCompatActivity() {
     private fun onUserChanged() {
         showUser()
         heroIndex = 0
+        rowsAdapter.forgetScroll()
         render()
         if (loaded) loadNextEpisodes()
     }
@@ -356,13 +357,13 @@ class VodHomeActivity : AppCompatActivity() {
 
         for (g in topGenres(movies, 8)) {
             val items = CatalogCache.recentlyAdded(movies.filter { m -> m.genres.any { it.equals(g, true) } }, 30)
-            rows.add(Row.Cards(getString(R.string.genre_movies_fmt, g), items.map { movieCard(it) }) {
+            rows.add(Row.Cards(getString(R.string.genre_movies_fmt, g), items.map { movieCard(it, g) }) {
                 startActivity(BrowseActivity.intent(this, service, ContentKind.MOVIE, BrowseActivity.GENRE_PREFIX + g))
             })
         }
         for (g in topGenres(series, 5)) {
             val items = CatalogCache.recentlyAdded(series.filter { s -> s.genres.any { it.equals(g, true) } }, 30)
-            rows.add(Row.Cards(getString(R.string.genre_series_fmt, g), items.map { seriesCard(it) }) {
+            rows.add(Row.Cards(getString(R.string.genre_series_fmt, g), items.map { seriesCard(it, g) }) {
                 startActivity(BrowseActivity.intent(this, service, ContentKind.SERIES, BrowseActivity.GENRE_PREFIX + g))
             })
         }
@@ -396,21 +397,21 @@ class VodHomeActivity : AppCompatActivity() {
         return counts.entries.filter { it.value >= 5 }.sortedByDescending { it.value }.take(n).map { it.key }
     }
 
-    private fun movieCard(s: Stream): Card {
+    private fun movieCard(s: Stream, genre: String? = null): Card {
         val key = s.streamId?.let { WatchProgress.movieKey(service, it) }
         val frac = key?.let { WatchProgress.fraction(it) }
         return Card(
-            title = s.name ?: "", subtitle = s.genres.firstOrNull(), image = s.image,
+            title = s.name ?: "", subtitle = genre ?: s.genres.firstOrNull(), image = s.image,
             progress = frac?.takeIf { it < 1f }, badge = if (frac != null && frac >= 1f) "✓" else null,
             onClick = { startActivity(MovieActivity.intent(this, service, s)) },
             onLongClick = { showMovieMenu(s) },
         )
     }
 
-    private fun seriesCard(s: Stream): Card {
+    private fun seriesCard(s: Stream, genre: String? = null): Card {
         val id = s.id ?: ""
         return Card(
-            title = s.name ?: "", subtitle = s.genres.firstOrNull(), image = s.image, progress = null,
+            title = s.name ?: "", subtitle = genre ?: s.genres.firstOrNull(), image = s.image, progress = null,
             onClick = { if (id.isNotEmpty()) openSeries(id, s.name ?: "", s.image, s.plot) },
             onLongClick = { if (id.isNotEmpty()) showSeriesMenu(id, s.name ?: "", s.image, s.plot) },
         )
@@ -545,19 +546,77 @@ class VodHomeActivity : AppCompatActivity() {
 
     private inner class RowsAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private var rows: List<Row> = emptyList()
-        private val pool = RecyclerView.RecycledViewPool()
+        // Poster cards are shared between rows. The stock pool keeps only 5 spare ones, so every row scrolled off
+        // threw most of its cards away and the next row had to build them again, which is what made scrolling stutter.
+        private val pool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 40) }
+        /** How far each row was scrolled sideways, by row title, so a row comes back where it was left. */
+        private val rowScroll = HashMap<String, android.os.Parcelable>()
 
-        fun submit(list: List<Row>) { rows = list; notifyDataSetChanged() }
+        private fun shape(r: Row) = if (r is Row.Cards) r.title else ""
+
+        fun forgetScroll() = rowScroll.clear()
+
+        fun submit(list: List<Row>) {
+            val old = rows
+            rows = list
+            if (old.size == list.size && old.indices.all { shape(old[it]) == shape(list[it]) }) {
+                // The same rows as before (back from a film, say): refresh each one in its existing view, which keeps
+                // the remote's highlight and each row's sideways position exactly where they were.
+                if (list.isNotEmpty()) notifyItemRangeChanged(0, list.size, REFRESH)
+                return
+            }
+            // Rows came or went (a first "Continue watching", for one). Everything is laid out again, so note the
+            // card the remote is on and put it back there afterwards.
+            val focus = focusedCard()
+            notifyDataSetChanged()
+            if (focus != null) restoreFocus(focus.first, focus.second, 2)
+        }
+
+        private fun focusedCard(): Pair<String, Int>? {
+            val child = b.listRows.focusedChild ?: return null
+            val h = b.listRows.getChildViewHolder(child) as? RowVH ?: return null
+            val title = h.title ?: return null
+            val card = h.vb.listCards.focusedChild ?: return null
+            return title to h.vb.listCards.getChildAdapterPosition(card).coerceAtLeast(0)
+        }
+
+        private fun restoreFocus(title: String, index: Int, tries: Int) {
+            val pos = rows.indexOfFirst { it is Row.Cards && it.title == title }
+            if (pos < 0) return
+            androidx.core.view.OneShotPreDrawListener.add(b.listRows) {
+                val h = b.listRows.findViewHolderForAdapterPosition(pos) as? RowVH
+                if (h == null) {
+                    // The row was pushed off screen by the new ones: bring it back and try once more.
+                    if (tries > 0) { b.listRows.scrollToPosition(pos); restoreFocus(title, index, tries - 1) }
+                } else {
+                    (h.lm.findViewByPosition(index) ?: h.lm.getChildAt(0))?.requestFocus()
+                }
+            }
+        }
+
         override fun getItemCount() = rows.size
         override fun getItemViewType(position: Int) = if (rows[position] is Row.Hero) 0 else 1
 
         inner class HeroVH(val vb: ItemVodHeroBinding) : RecyclerView.ViewHolder(vb.root)
         inner class RowVH(val vb: ItemVodRowBinding) : RecyclerView.ViewHolder(vb.root) {
             val cards = CardsAdapter()
+            val lm = RowLayoutManager(vb.root.context).apply { initialPrefetchItemCount = 8 }
+            /** The row this view is showing now. */
+            var title: String? = null
             init {
-                vb.listCards.layoutManager = LinearLayoutManager(vb.root.context, LinearLayoutManager.HORIZONTAL, false)
+                vb.listCards.layoutManager = lm
                 vb.listCards.adapter = cards
                 vb.listCards.setRecycledViewPool(pool)
+                vb.listCards.setHasFixedSize(true)   // every card is the same height: a refresh needn't re-measure the page
+                vb.listCards.itemAnimator = null     // refreshed cards keep their view (and the highlight)
+            }
+        }
+
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            if (holder is RowVH) {
+                val t = holder.title
+                if (t != null) holder.lm.onSaveInstanceState()?.let { rowScroll[t] = it }
+                holder.title = null
             }
         }
 
@@ -571,11 +630,34 @@ class VodHomeActivity : AppCompatActivity() {
             when (val row = rows[position]) {
                 is Row.Hero -> bindHero((holder as HeroVH).vb)
                 is Row.Cards -> {
-                    val vb = (holder as RowVH).vb
+                    val h = holder as RowVH
+                    val vb = h.vb
+                    val sameRow = h.title == row.title
+                    h.title = row.title
                     vb.txtRowTitle.text = row.title
                     vb.btnSeeAll.visibility = if (row.seeAll != null) View.VISIBLE else View.GONE
                     vb.btnSeeAll.setOnClickListener { row.seeAll?.invoke() }
-                    holder.cards.submit(row.cards)
+                    val focused = if (sameRow) vb.listCards.focusedChild?.let { vb.listCards.getChildAdapterPosition(it) } ?: -1 else -1
+                    val key = h.cards.keyAt(focused)
+                    val rebuilt = h.cards.submit(row.cards, sameRow)
+                    if (!sameRow) {
+                        // A view reused for another row must not keep that row's sideways position.
+                        val saved = rowScroll.remove(row.title)
+                        if (saved != null) h.lm.onRestoreInstanceState(saved) else h.lm.scrollToPosition(0)
+                    } else if (focused >= 0 && row.cards.isNotEmpty()) {
+                        // The remote is on this row. Follow its card if it moved (the title just watched goes to the
+                        // front of "Continue watching"); if the card is gone, stay on the same place in the row.
+                        val index = when {
+                            key != null && h.cards.keyAt(focused) == key -> focused
+                            else -> (0 until row.cards.size).firstOrNull { h.cards.keyAt(it) == key } ?: focused.coerceAtMost(row.cards.size - 1)
+                        }
+                        if (rebuilt || index != focused) {
+                            h.lm.scrollToPosition(index)
+                            androidx.core.view.OneShotPreDrawListener.add(vb.listCards) {
+                                (h.lm.findViewByPosition(index) ?: h.lm.getChildAt(0))?.requestFocus()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -590,7 +672,8 @@ class VodHomeActivity : AppCompatActivity() {
         if (cap > 0) vb.root.layoutParams = vb.root.layoutParams.apply { height = minOf(wanted, cap) }
         val isSeries = s.seriesId != null && s.streamId == null || series.any { it === s }
         val kind = if (isSeries) ContentKind.SERIES else ContentKind.MOVIE
-        Glide.with(vb.imgBackdrop).load(s.image).centerCrop().into(vb.imgBackdrop)
+        // The backdrop is a tall poster in a wide banner: show its upper part (faces, title), not a slice through the middle.
+        Glide.with(vb.imgBackdrop).load(s.image).transform(UpperCrop()).into(vb.imgBackdrop)
         if (vb.imgPoster.layoutParams.width > 0) Glide.with(vb.imgPoster).load(s.image).fitCenter().into(vb.imgPoster)
         vb.txtHeroTitle.text = s.name ?: ""
         val meta = listOfNotNull(
@@ -623,10 +706,39 @@ class VodHomeActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A row of posters. Left from its first card goes to the side menu and Right from its last card stays put.
+     * (Left alone, Android looked for the nearest card in any other row first, so Left from the start of a row
+     * could hop to the row above instead of reaching the menu.)
+     */
+    private inner class RowLayoutManager(ctx: Context) : LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false) {
+        override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+            if (direction != View.FOCUS_LEFT && direction != View.FOCUS_RIGHT) return null
+            val item = findContainingItemView(focused) ?: return null
+            val pos = getPosition(item)
+            return when {
+                direction == View.FOCUS_LEFT && pos == 0 ->
+                    if (b.nav.orientation == LinearLayout.VERTICAL) b.navHome else null   // side rail only; a phone held upright has tabs on top
+                direction == View.FOCUS_RIGHT && pos == itemCount - 1 -> focused
+                else -> null
+            }
+        }
+    }
+
     private inner class CardsAdapter : RecyclerView.Adapter<CardsAdapter.VH>() {
         private var items: List<Card> = emptyList()
         inner class VH(val vb: ItemVodCardBinding) : RecyclerView.ViewHolder(vb.root)
-        fun submit(list: List<Card>) { items = list; notifyDataSetChanged() }
+        /** What the card at [i] is, to recognise it again after the row is rebuilt. */
+        fun keyAt(i: Int): String? = items.getOrNull(i)?.let { it.title + "|" + it.image }
+
+        /** Shows [list]; with [inPlace] and the same number of cards they are refreshed where they are. True when rebuilt. */
+        fun submit(list: List<Card>, inPlace: Boolean): Boolean {
+            val same = inPlace && list.size == items.size
+            items = list
+            if (!same) { notifyDataSetChanged(); return true }
+            if (list.isNotEmpty()) notifyItemRangeChanged(0, list.size, REFRESH)
+            return false
+        }
         override fun getItemCount() = items.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
             VH(ItemVodCardBinding.inflate(LayoutInflater.from(parent.context), parent, false))
@@ -653,7 +765,35 @@ class VodHomeActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_SERVICE = "service"
         private const val HERO_INTERVAL_MS = 8_000L
+        private const val REFRESH = "refresh"
         fun intent(ctx: Context, service: Service): Intent =
             Intent(ctx, VodHomeActivity::class.java).putExtra(EXTRA_SERVICE, service.name)
+    }
+}
+
+/** Fills the view like a centre crop, but keeps the picture's upper part when it is taller than the view. */
+private class UpperCrop : com.bumptech.glide.load.resource.bitmap.BitmapTransformation() {
+    override fun transform(
+        pool: com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool, src: android.graphics.Bitmap, outWidth: Int, outHeight: Int,
+    ): android.graphics.Bitmap {
+        if (src.width == outWidth && src.height == outHeight) return src
+        val scale = maxOf(outWidth / src.width.toFloat(), outHeight / src.height.toFloat())
+        val dx = (outWidth - src.width * scale) / 2f
+        val dy = (outHeight - src.height * scale) * BIAS
+        val out = pool.get(outWidth, outHeight, src.config ?: android.graphics.Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(src.hasAlpha())
+        val m = android.graphics.Matrix().apply { setScale(scale, scale); postTranslate(dx, dy) }
+        android.graphics.Canvas(out).drawBitmap(src, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.DITHER_FLAG))
+        return out
+    }
+
+    override fun updateDiskCacheKey(messageDigest: java.security.MessageDigest) = messageDigest.update(ID.toByteArray())
+    override fun equals(other: Any?) = other is UpperCrop
+    override fun hashCode() = ID.hashCode()
+
+    private companion object {
+        /** How far down the overflow the window starts: 0 is the very top, 0.5 a centre crop. */
+        const val BIAS = 0.22f
+        const val ID = "com.streamarc.tv.UpperCrop.22"
     }
 }

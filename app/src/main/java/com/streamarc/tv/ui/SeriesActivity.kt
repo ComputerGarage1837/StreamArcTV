@@ -71,7 +71,7 @@ class SeriesActivity : AppCompatActivity() {
                     adapter.submit(episodes)
                     loadExtras(extras, account, data.details?.genre, seriesId)
                     b.btnDownloadAll.visibility = View.VISIBLE
-                    b.listEpisodes.post { b.listEpisodes.getChildAt(0)?.findViewById<View>(R.id.row)?.requestFocus() }
+                    focusEpisode(upNext(episodes))
                 }
             } catch (e: Exception) {
                 b.progress.visibility = View.GONE
@@ -101,10 +101,29 @@ class SeriesActivity : AppCompatActivity() {
                 extras.showSimilar(similar) { s ->
                     s.id?.let { startActivity(intent(this@SeriesActivity, service, it, s.name.orEmpty(), s.image, s.plot)) }
                 }
-                adapter.notifyDataSetChanged()
+                // Only the footer changed. (Redrawing the whole list here threw the remote's highlight off the episode.)
+                if (adapter.itemCount > 0) adapter.notifyItemChanged(adapter.itemCount - 1, REFRESH)
             } catch (_: Exception) {
             } catch (_: OutOfMemoryError) {
             }
+        }
+    }
+
+    /** The episode to land on: the one in progress, else the first unwatched after the last one watched, else the first. */
+    private fun upNext(list: List<Episode>): Int {
+        val last = list.indexOfLast { WatchProgress.fraction(WatchProgress.episodeKey(it.id)) != null }
+        if (last < 0) return 0
+        if (!WatchProgress.isWatched(WatchProgress.episodeKey(list[last].id))) return last
+        for (i in last + 1 until list.size) if (!WatchProgress.isWatched(WatchProgress.episodeKey(list[i].id))) return i
+        return last
+    }
+
+    /** Scrolls to an episode and puts the remote on it once the list has laid it out. */
+    private fun focusEpisode(index: Int) {
+        val lm = b.listEpisodes.layoutManager as? LinearLayoutManager ?: return
+        if (index > 0) lm.scrollToPositionWithOffset(index, 0)
+        androidx.core.view.OneShotPreDrawListener.add(b.listEpisodes) {
+            (lm.findViewByPosition(index) ?: b.listEpisodes.getChildAt(0))?.findViewById<View>(R.id.row)?.requestFocus()
         }
     }
 
@@ -132,7 +151,9 @@ class SeriesActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        adapter.notifyDataSetChanged()
+        // Watched ticks and progress bars may have changed in the player. Rows are refreshed in place, so the
+        // remote's highlight stays on the episode it was on.
+        adapter.refresh()
     }
 
     private fun askDownload(ep: Episode) {
@@ -149,7 +170,7 @@ class SeriesActivity : AppCompatActivity() {
                     3 -> {
                         val k = WatchProgress.episodeKey(ep.id)
                         WatchProgress.setWatched(k, !WatchProgress.isWatched(k))
-                        adapter.notifyDataSetChanged()
+                        adapter.refresh()
                     }
                 }
             }
@@ -224,6 +245,9 @@ class SeriesActivity : AppCompatActivity() {
 
         fun submit(list: List<Episode>) { items = list; notifyDataSetChanged() }
 
+        /** Rebinds every row in its existing view (a payload keeps the same holder, and with it the focus). */
+        fun refresh() { if (itemCount > 0) notifyItemRangeChanged(0, itemCount, REFRESH) }
+
         override fun getItemViewType(position: Int) = if (position >= items.size) 1 else 0
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
@@ -260,6 +284,7 @@ class SeriesActivity : AppCompatActivity() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_COVER = "cover"
         private const val EXTRA_PLOT = "plot"
+        private const val REFRESH = "refresh"
         fun intent(ctx: Context, service: Service, seriesId: String, title: String, cover: String?, plot: String?): Intent =
             Intent(ctx, SeriesActivity::class.java)
                 .putExtra(EXTRA_SERVICE, service.name)

@@ -156,6 +156,12 @@
         <item name="android:textColor">@color/nav_item_tint</item>
     </style>
 
+    <!-- Follows the entry it sits in, so the label can change colour when the remote is on it. -->
+    <style name="VodNavLabel" parent="NavLabel">
+        <item name="android:textColor">@color/vod_nav_item_tint</item>
+        <item name="android:duplicateParentState">true</item>
+    </style>
+
     <style name="HeroTitle">
         <item name="android:textColor">@color/text</item>
         <item name="android:fontFamily">sans-serif-black</item>

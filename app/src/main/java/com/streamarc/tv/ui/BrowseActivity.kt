@@ -170,7 +170,7 @@ class BrowseActivity : AppCompatActivity() {
             streamAdapter.grid = true
             streamAdapter.columns = resources.getInteger(R.integer.poster_columns)
             streamAdapter.watchKey = { s -> if (kind == ContentKind.MOVIE) s.streamId?.let { WatchProgress.movieKey(service, it) } else null }
-            b.listStreams.layoutManager = GridLayoutManager(this, streamAdapter.columns)
+            b.listStreams.layoutManager = FocusGridLayoutManager(this, streamAdapter.columns)
             b.listStreams.adapter = streamAdapter
         }
 
@@ -184,7 +184,8 @@ class BrowseActivity : AppCompatActivity() {
         // If the user signed out from the profile screen, leave.
         if (!prefs.isSignedIn(service)) finish()
         // Watched marks may have changed in the player; the time zone may have changed in Settings.
-        if (streamAdapter.grid) streamAdapter.notifyDataSetChanged()
+        // Refreshed in place, so the remote's highlight stays on the poster it was on.
+        if (streamAdapter.grid) streamAdapter.refresh()
         if (isLive) b.epgGrid.invalidate()
     }
 
@@ -769,7 +770,7 @@ class BrowseActivity : AppCompatActivity() {
                         prefs.hiddenLiveChannels = prefs.hiddenLiveChannels + id
                         Toast.makeText(this, getString(R.string.channel_hidden_fmt, stream.name ?: ""), Toast.LENGTH_LONG).show()
                         applyFilter()
-                    } else { WatchProgress.setWatched(watchKey!!, !WatchProgress.isWatched(watchKey)); streamAdapter.notifyDataSetChanged() }
+                    } else { WatchProgress.setWatched(watchKey!!, !WatchProgress.isWatched(watchKey)); streamAdapter.refresh() }
                     0 -> play(stream, true)
                     1 -> {
                         val nowFav = prefs.toggleFavorite(service, kind, id)
@@ -962,6 +963,38 @@ class BrowseActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Poster grid that keeps the remote inside it. Holding Down outran the layout: the row below did not exist yet,
+     * so Android handed the highlight to whatever else was nearest. Up and Down now go to the poster directly above
+     * or below, and when that one is not laid out yet the grid scrolls to it and the highlight waits where it is
+     * for the next press.
+     */
+    private class FocusGridLayoutManager(ctx: Context, spans: Int) : GridLayoutManager(ctx, spans) {
+        override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+            if (direction != View.FOCUS_DOWN && direction != View.FOCUS_UP) return null
+            val item = findContainingItemView(focused) ?: return null
+            val pos = getPosition(item)
+            if (pos == RecyclerView.NO_POSITION) return null
+            val last = itemCount - 1
+            var target = if (direction == View.FOCUS_DOWN) pos + spanCount else pos - spanCount
+            if (target < 0) return null                                   // top row: Up leaves the grid as before
+            if (target > last) {
+                if (pos / spanCount == last / spanCount) return focused   // already on the last row
+                target = last
+            }
+            findViewByPosition(target)?.let { if (it.isFocusable) return it }
+            // Not laid out yet. Let the scroll already under way carry on (or start one) and keep the highlight where
+            // it is for this press. (Jumping the list here cut the running scroll short and left the highlighted
+            // poster half off the top of the screen.)
+            rv?.let { if (it.scrollState == RecyclerView.SCROLL_STATE_IDLE) it.smoothScrollBy(0, if (direction == View.FOCUS_DOWN) item.height else -item.height) }
+            return focused
+        }
+
+        private var rv: RecyclerView? = null
+        override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
+        override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null }
+    }
+
     /** Movie posters (grid) and plain lists. */
     private class StreamAdapter(val onClick: (Stream) -> Unit, val onLongClick: (Stream) -> Unit) :
         RecyclerView.Adapter<StreamAdapter.VH>() {
@@ -975,6 +1008,9 @@ class BrowseActivity : AppCompatActivity() {
         class VH(val vb: ItemStreamBinding) : RecyclerView.ViewHolder(vb.root)
 
         fun submit(list: List<Stream>, favorites: Set<String>) { items = list; favs = favorites; notifyDataSetChanged() }
+
+        /** Rebinds every item in its existing view (a payload keeps the same holder, and with it the focus). */
+        fun refresh() { if (itemCount > 0) notifyItemRangeChanged(0, itemCount, "refresh") }
 
         private var recycler: RecyclerView? = null
         var columns: Int = 3
