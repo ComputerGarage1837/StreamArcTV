@@ -730,6 +730,7 @@ class PlayerActivity : AppCompatActivity() {
 
     /** One line every five minutes while playing: memory, storage, threads, open files. A log of a long session shows what grows. */
     private fun logHealth() {
+        com.streamarc.tv.util.CrashReporter.markAlive(this)
         try {
             val rt = Runtime.getRuntime()
             val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager

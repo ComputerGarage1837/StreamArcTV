@@ -3,7 +3,7 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
-## v1.0.100 — 2026-12-08
+## v1.1.1 — 2026-12-09
 
 ### Fixed
 - Skipping back in a film or episode stopping the picture for up to eight seconds. The player kept nothing it had already played, so every skip back reopened the stream. It now keeps the last few seconds, and a skip back carries on almost at once.
@@ -23,6 +23,10 @@ version is shown to users inside the app when an update is available.
 ### Changed
 - Back on the remote while the player's controls are showing now puts the controls away; a second press leaves the player. This applies to live channels as well as films and episodes.
 - Films and episodes use a slightly smaller buffer on boxes with 2 GB of memory or less, to leave more room during 4K playback.
+## v1.1.0 — 2026-12-09
+
+### Fixed
+- Boxes restarting themselves during long viewing with the rewind buffer on. Once the buffer was full, the app deleted an 8 MB piece of recording and created a new one every few seconds, on top of recording non-stop, and some boxes restarted 20 to 40 minutes into that, with normal temperature and memory. A full buffer now reuses its oldest pieces in place, so the box's storage no longer has to free and reallocate space continuously.
 
 ## v1.0.99 — 2026-12-08
 
