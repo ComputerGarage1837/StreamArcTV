@@ -97,7 +97,7 @@ class PlayerActivity : AppCompatActivity() {
     private var firstFrame = false
     private var nudges = 0
     /** Set when the hardware decoder produced nothing: the player is rebuilt preferring software decoders. */
-    private var preferSoftware = false
+    private var preferSoftware = true   // TEST ONLY (do not merge): force software video decoding for the kernel-panic soak
     /** The user chose "Try anyway" after an unsupported-format warning. */
     private var forceTry = false
     /** Episodes started automatically in a row; after a few we ask "Still watching?". */
