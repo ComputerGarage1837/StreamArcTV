@@ -98,6 +98,10 @@ class PlayerActivity : AppCompatActivity() {
     private var nudges = 0
     /** Set when the hardware decoder produced nothing: the player is rebuilt preferring software decoders. */
     private var preferSoftware = false
+    /** Set when software decoding of a small video fell behind: the player is rebuilt on the hardware decoder. */
+    private var hardwareSmallVideo = false
+    private var droppedWindowStart = 0L
+    private var droppedInWindow = 0
     /** The user chose "Try anyway" after an unsupported-format warning. */
     private var forceTry = false
     /** Episodes started automatically in a row; after a few we ask "Still watching?". */
@@ -496,6 +500,7 @@ class PlayerActivity : AppCompatActivity() {
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
 
         val renderers = com.streamarc.tv.player.AppRenderersFactory(this)
+        renderers.softwareSmallVideo = !hardwareSmallVideo
         if (preferSoftware) {
             // Emulators and some boxes advertise a hardware decoder that never outputs a frame.
             renderers.setMediaCodecSelector { mime, secure, tunneling ->
@@ -565,6 +570,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 AppLog.w(TAG, "dropped $droppedFrames frames in ${elapsedMs}ms")
+                softwareFellBehind(droppedFrames)
             }
             override fun onVideoCodecError(eventTime: AnalyticsListener.EventTime, videoCodecError: Exception) {
                 AppLog.e(TAG, "video codec error", videoCodecError)
@@ -668,6 +674,29 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     // ---- Resume & watched ------------------------------------------------------
+
+    /**
+     * Small H.264 video is decoded in software (see AppRenderersFactory). If that cannot keep up on this device
+     * (frames dropped by the hundred within seconds), go back to the hardware decoder for this stream.
+     */
+    private fun softwareFellBehind(dropped: Int) {
+        val name = decoderName ?: return
+        if (preferSoftware || hardwareSmallVideo) return
+        if (!name.startsWith("c2.android.") && !name.startsWith("OMX.google.")) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - droppedWindowStart > SOFTWARE_DROP_WINDOW_MS) { droppedWindowStart = now; droppedInWindow = 0 }
+        droppedInWindow += dropped
+        if (droppedInWindow < SOFTWARE_DROP_LIMIT) return
+        AppLog.w(TAG, "software decoder dropped $droppedInWindow frames in ${(now - droppedWindowStart) / 1000}s: back to the hardware decoder")
+        hardwareSmallVideo = true
+        b.root.post {
+            val p = player ?: return@post
+            val pos = p.currentPosition
+            releasePlayer()
+            startPositionMs = pos
+            initPlayer()
+        }
+    }
 
     /**
      * A player that has plenty buffered but never becomes ready is stuck in the decoder, not the
@@ -1360,6 +1389,9 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_ZAP = "zap"
         private const val MAX_RETRIES = 4
         private const val LIVE_REBUFFER_MS = 3_000
+        /** Software decoding counts as falling behind at this many dropped frames within the window. */
+        private const val SOFTWARE_DROP_LIMIT = 150
+        private const val SOFTWARE_DROP_WINDOW_MS = 20_000L
         private const val MAX_OPEN_SLACK_MS = 45_000L
         /** Live cushion: below the first, play at [CUSHION_SPEED]; back to normal speed at the second. */
         private const val CUSHION_LOW_MS = 5_000L

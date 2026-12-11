@@ -27,6 +27,8 @@ object CrashReporter {
     private const val LOG_TAIL_BYTES = 512 * 1024
     private const val TRACE_BYTES = 256 * 1024
     private const val MAX_PER_DAY = 6
+    /** Off for longer than this between the last sign of life and the next boot: switched off, not a crash restart. */
+    private const val POWER_OFF_GAP_MS = 15 * 60_000L
     private const val MAX_QUEUED = 5
 
     private val enabled get() = BuildConfig.REPORT_WEBHOOK.isNotBlank()
@@ -49,8 +51,11 @@ object CrashReporter {
     /** While a stream is open: if the next start finds this still set, the app or the box stopped mid-playback. */
     fun markPlaying(context: Context, title: String, live: Boolean) {
         try {
+            val now = System.currentTimeMillis()
+            // "Alive" starts now, not at the first health line two minutes in: a box switched off inside those two
+            // minutes was reported as having played until the next morning.
             sp(context).edit().putString("playing", title).putBoolean("playing_live", live)
-                .putLong("playing_since", System.currentTimeMillis()).putInt("playing_boot", bootCount(context)).apply()
+                .putLong("playing_since", now).putLong("playing_alive", now).putInt("playing_boot", bootCount(context)).apply()
         } catch (_: Exception) {}
     }
 
@@ -155,7 +160,16 @@ object CrashReporter {
             val bootNow = bootCount(context)
             val rebooted = bootThen >= 0 && bootNow >= 0 && bootNow != bootThen
             val what = if (s.getBoolean("playing_live", false)) "live channel" else "video"
-            found.add(Finding(
+            // A box that crashes starts again within a minute or two. One that stayed off for longer than that between
+            // its last sign of life and this start-up was switched off or unplugged (closing time, say): not a fault.
+            // Only judged when both clock readings can be trusted.
+            val clockFloor = BuildConfig.BUILD_TIME - 24 * 3_600_000L
+            val offFor = if (rebooted && alive != null && alive > clockFloor && !NetworkWatch.clockWrong())
+                (System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()) - alive else -1L
+            if (offFor > POWER_OFF_GAP_MS) {
+                AppLog.i(TAG, "box was switched off while playing $what '$title' (off for about ${offFor / 60_000} min " +
+                    "before it was started again): not reported as a restart")
+            } else found.add(Finding(
                 if (rebooted) "box-restarted-while-playing" else "stopped-while-playing",
                 if (rebooted) "Box restarted while playing" else "App stopped while playing",
                 if (rebooted) "box-restart" else "stopped-while-playing",

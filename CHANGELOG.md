@@ -3,6 +3,14 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.1.2 — 2026-12-11
+
+### Changed
+- Channels and videos in 720p or smaller (H.264) are now decoded by the app's software decoder instead of the box's hardware one. On the 4K boxes the hardware decoder could restart the whole box while such a channel was playing (seen on CA: CP24 HD); the same channel played without a restart on the software decoder. 1080p and 4K stay on the hardware decoder. If the software decoder cannot keep up on a device, the app goes back to the hardware one for that channel by itself.
+
+### Fixed
+- A box that was switched off or unplugged while a channel was playing being reported as "restarted while playing" the next time it was turned on, with the hours it spent switched off counted as viewing time.
+
 ## v1.1.1 — 2026-12-09
 
 ### Fixed
