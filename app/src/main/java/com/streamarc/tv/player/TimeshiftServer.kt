@@ -96,8 +96,6 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
     private var readerSeq = 0
     /** Where the most recent reader was ended because it reached a join; -1 when it wasn't. */
     @Volatile private var endedAtJoin = -1L
-    /** Set when the home network is blocking the stream server ("host → private address"); see [Diagnose.privateRedirect]. */
-    @Volatile var blockedBy: String? = null; private set
     /**
      * Set when the relay gave up because the provider never sent this channel at all. [unreachable] is true when not
      * even an HTTP answer came back (the stream server is down or does not exist), false when it answered with an error.
@@ -194,16 +192,6 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 attempt++
                 synchronized(lock) { reconnecting = true }
                 AppLog.w(TAG, "upstream dropped (attempt $attempt): ${e.message}")
-                val blocked = com.streamarc.tv.data.Diagnose.privateRedirect(e)
-                if (blocked != null && attempt >= 2) {
-                    // The network answers the stream server's name with a home-network address (a router or DNS filter
-                    // blocking it). Retrying for 90 seconds cannot help; say so now.
-                    blockedBy = blocked
-                    AppLog.e(TAG, "the home network is blocking the stream server ($blocked); giving up")
-                    failed = true
-                    synchronized(lock) { lock.notifyAll() }
-                    break
-                }
                 if (connections == 0 && now - openedAt > FIRST_GIVE_UP_MS) {
                     // Never connected: the channel is down at the provider. Retrying for 90 seconds (and then again
                     // from the screen) kept the viewer on "Buffering" for minutes before any message appeared.

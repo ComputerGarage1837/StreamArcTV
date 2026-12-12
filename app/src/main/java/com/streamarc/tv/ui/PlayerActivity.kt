@@ -908,16 +908,6 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun handleError(error: PlaybackException) {
         val p = player
-        (timeshift?.blockedBy ?: com.streamarc.tv.data.Diagnose.privateRedirect(error))?.let { blocked ->
-            // Retrying or switching format cannot get past a block on the network: say what is wrong straight away.
-            b.bufferBox.visibility = View.GONE
-            b.txtError.text = getString(R.string.err_network_blocked_fmt, blocked.substringAfter("→ ").trim())
-            AppLog.e(TAG, "giving up: stream server blocked by the home network ($blocked)")
-            b.txtError.visibility = View.VISIBLE
-            b.btnRetry.visibility = View.VISIBLE
-            b.btnRetry.requestFocus()
-            return
-        }
         timeshift?.takeIf { it.neverAnswered }?.let { ts ->
             // The channel never started. When the stream server answered with an error the other format may still work;
             // when it did not answer at all, more attempts only keep the viewer waiting.
