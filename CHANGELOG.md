@@ -3,6 +3,11 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.1.3 — 2026-12-12
+
+### Changed
+- Removed the "your internet connection is blocking this channel's video server" check added in 1.0.97. It stopped a channel at once when the video server's name led to a home-network address, and at least one box whose channels had played before then stopped playing them. Such a channel is now retried and tried in the other stream format the way it was before 1.0.97.
+
 ## v1.1.2 — 2026-12-11
 
 ### Changed
