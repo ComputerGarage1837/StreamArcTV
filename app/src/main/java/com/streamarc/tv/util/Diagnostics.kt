@@ -64,7 +64,7 @@ object Diagnostics {
             AppLog.i(TAG, "up ${minutes(SystemClock.elapsedRealtime())}, restarted since the app last ran: $restarted; " +
                 "RAM ${mi.totalMem shr 20} MB (free ${mi.availMem shr 20} MB${if (mi.lowMemory) ", LOW" else ""}" +
                 "${if (am.isLowRamDevice) ", low-RAM device" else ""}), storage free $storage MB, " +
-                "temp ${temperature()} (thermal ${thermalStatus(context)})")
+                "temp ${temperature()} (thermal ${thermalStatus(context)}); build ${Build.FINGERPRINT} hw ${Build.HARDWARE}")
         } catch (e: Throwable) {
             AppLog.w(TAG, "startup check failed: ${e.message}")
         }

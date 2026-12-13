@@ -3,6 +3,12 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.1.5 — 2026-12-13
+
+### Fixed
+- Channels giving up after about 15 seconds with "the provider is not sending this channel" on home networks whose router or DNS filter blocks one of the provider's video servers. The provider spreads channels over several servers and the others still work, so the app now keeps trying (as it did before 1.0.99) instead of stopping early.
+- Some TV boxes being mistaken for a PC emulator, which made them decode all video in software and use a slower way of drawing the picture.
+
 ## v1.1.4 — 2026-12-13
 
 ### Fixed

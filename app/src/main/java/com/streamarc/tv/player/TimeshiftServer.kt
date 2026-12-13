@@ -86,6 +86,7 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
      * so a viewer who is paused or behind live keeps their place and their rewind buffer.
      */
     private val joins = ArrayList<Long>()
+    private var blockedLogged = false
     /**
      * Chunk files that have dropped out of the window, kept for reuse (oldest first). Once the buffer is full, deleting
      * an 8 MB file and creating a new one every few seconds makes the box's storage free and reallocate space
@@ -192,7 +193,17 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
                 attempt++
                 synchronized(lock) { reconnecting = true }
                 AppLog.w(TAG, "upstream dropped (attempt $attempt): ${e.message}")
-                if (connections == 0 && now - openedAt > FIRST_GIVE_UP_MS) {
+                // The provider spreads streams over several servers. On some home networks one of them is blocked (a
+                // router or DNS filter answers its name with a home address), while the others play. The quick give-up
+                // below stopped those channels before a retry could be sent to a server that works, so connection
+                // failures of that kind leave the longer limit in charge.
+                val blocked = blockedServer(e)
+                if (blocked != null && !blockedLogged) {
+                    blockedLogged = true
+                    AppLog.w(TAG, "stream server $blocked: the network answered with a home address (a router or DNS filter " +
+                        "blocking it); retrying in case the provider sends another server")
+                }
+                if (connections == 0 && blocked == null && now - openedAt > FIRST_GIVE_UP_MS) {
                     // Never connected: the channel is down at the provider. Retrying for 90 seconds (and then again
                     // from the screen) kept the viewer on "Buffering" for minutes before any message appeared.
                     AppLog.e(TAG, "the provider never sent this channel (${(now - openedAt) / 1000}s, $attempt attempts, " +
@@ -597,6 +608,24 @@ class TimeshiftServer(context: Context, private val upstream: String, private va
         private const val GIVE_UP_MS = 90_000L
         /** How long a channel that has never connected is tried for before it is reported as not answering. */
         private const val FIRST_GIVE_UP_MS = 15_000L
+
+        private val connectTarget = Regex("""([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/(\d{1,3}(?:\.\d{1,3}){3}):\d+""")
+
+        /** "server → 192.168.4.1" when a connection failed because a public server name led to a home-network address. */
+        fun blockedServer(e: Throwable): String? {
+            var t: Throwable? = e
+            var n = 0
+            while (t != null && n++ < 8) {
+                connectTarget.find(t.message ?: "")?.let { m ->
+                    val o = m.groupValues[2].split('.').mapNotNull { it.toIntOrNull() }
+                    val private = o.size == 4 && (o[0] == 10 || o[0] == 127 || (o[0] == 192 && o[1] == 168) ||
+                        (o[0] == 172 && o[1] in 16..31) || (o[0] == 169 && o[1] == 254))
+                    if (private) return "${m.groupValues[1]} → ${m.groupValues[2]}"
+                }
+                t = if (t.cause === t) null else t.cause
+            }
+            return null
+        }
         private const val SETTLE_MS = 300L
         private const val LIVE_HEADROOM = 512L * 1024
         /** How far behind the newest data "live" playback starts; the player counts anything within it as live. */
