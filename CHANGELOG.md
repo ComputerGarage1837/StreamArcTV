@@ -3,6 +3,11 @@
 All notable changes to Stream Arc TV are listed here. The section for each
 version is shown to users inside the app when an update is available.
 
+## v1.1.4 — 2026-12-13
+
+### Fixed
+- Small reliability improvements.
+
 ## v1.1.3 — 2026-12-12
 
 ### Changed

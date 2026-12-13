@@ -758,8 +758,50 @@ class PlayerActivity : AppCompatActivity() {
     private var lastHealthAt = 0L
 
     /** One line every five minutes while playing: memory, storage, threads, open files. A log of a long session shows what grows. */
+    // Video decoding since the previous health line: frames shown and dropped, how early frames were ready, and how
+    // busy the box's processors were. Tells whether a decoder (software especially) has room to spare.
+    private var hvAt = 0L
+    private var hvRendered = 0
+    private var hvDropped = 0
+    private var hvOffsetUs = 0L
+    private var hvOffsetCount = 0
+    private var cpuTotal = 0L
+    private var cpuIdle = 0L
+
+    private fun videoLoad(): String {
+        val p = player ?: return "no player"
+        val c = p.videoDecoderCounters ?: return "no video decoder"
+        c.ensureUpdated()
+        val now = SystemClock.elapsedRealtime()
+        val secs = (now - hvAt) / 1000.0
+        val fresh = hvAt == 0L || c.renderedOutputBufferCount < hvRendered   // first line, or a new decoder since
+        val rendered = c.renderedOutputBufferCount - (if (fresh) 0 else hvRendered)
+        val dropped = c.droppedBufferCount - (if (fresh) 0 else hvDropped)
+        val offN = c.videoFrameProcessingOffsetCount - (if (fresh) 0 else hvOffsetCount)
+        val offUs = c.totalVideoFrameProcessingOffsetUs - (if (fresh) 0 else hvOffsetUs)
+        hvAt = now; hvRendered = c.renderedOutputBufferCount; hvDropped = c.droppedBufferCount
+        hvOffsetUs = c.totalVideoFrameProcessingOffsetUs; hvOffsetCount = c.videoFrameProcessingOffsetCount
+        val fps = if (!fresh && secs > 1) "%.1f fps".format(rendered / secs) else "fps ?"
+        val early = if (offN > 0) "frames ready ${offUs / offN / 1000} ms early" else "frames ready ?"
+        return "video ${videoInfo ?: "?"} on ${decoderName ?: "?"}: $fps, $dropped dropped, $early"
+    }
+
+    /** Whole-box processor use since the last call, from /proc/stat ("?" where Android does not let apps read it). */
+    private fun cpuLoad(): String = try {
+        val f = java.io.File("/proc/stat").bufferedReader().use { it.readLine() }.trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
+        val idle = f[3] + f.getOrElse(4) { 0L }
+        val total = f.sum()
+        val out = if (cpuTotal > 0 && total > cpuTotal) "cpu ${100 - (idle - cpuIdle) * 100 / (total - cpuTotal)}% of ${Runtime.getRuntime().availableProcessors()} cores" else "cpu ?"
+        cpuTotal = total; cpuIdle = idle
+        out
+    } catch (_: Exception) {
+        try { "load ${java.io.File("/proc/loadavg").readText().split(' ').take(3).joinToString(" ")} (${Runtime.getRuntime().availableProcessors()} cores)" }
+        catch (_: Exception) { "cpu ?" }
+    }
+
     private fun logHealth() {
         com.streamarc.tv.util.CrashReporter.markAlive(this)
+        try { AppLog.i("Health", "${videoLoad()}; ${cpuLoad()}") } catch (_: Throwable) {}
         try {
             val rt = Runtime.getRuntime()
             val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
