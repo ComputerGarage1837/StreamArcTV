@@ -1444,7 +1444,10 @@ class PlayerActivity : AppCompatActivity() {
         val isEmulator: Boolean by lazy {
             val abis = android.os.Build.SUPPORTED_ABIS.joinToString().lowercase()
             val fp = (android.os.Build.FINGERPRINT + android.os.Build.MANUFACTURER + android.os.Build.MODEL + android.os.Build.PRODUCT + android.os.Build.HARDWARE).lowercase()
-            abis.contains("x86") || listOf("generic", "vbox", "bluestacks", "genymotion", "goldfish", "ranchu", "emulator", "sdk_gphone", "nox", "ldplayer", "memu")
+            // Not "generic": some real TV boxes carry it in their build fingerprint, and being taken for an emulator
+            // put them on software decoding and the slower video view for everything. Emulator images built on the
+            // generic Android target are caught by their x86 processor or the other names here.
+            abis.contains("x86") || listOf("vbox", "bluestacks", "genymotion", "goldfish", "ranchu", "emulator", "sdk_gphone", "nox", "ldplayer", "memu")
                 .any { fp.contains(it) }
         }
         /** For the loopback timeshift relay: it reconnects upstream for up to 90 s, so wait it out. */
